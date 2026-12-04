@@ -1,0 +1,199 @@
+"""End-to-end production of one video: topic -> script -> checks -> voice/render -> thumbnails ->
+metadata -> QC -> schedule. Uses short DB transactions so a long render never holds a connection."""
+from __future__ import annotations
+
+import datetime as dt
+import shutil
+import uuid
+from decimal import Decimal
+
+from sqlalchemy import select
+
+from ..db.models import (Channel, ChannelSettings, ContentTopic, Organization, Script, Thumbnail, Video)
+from ..db.session import system_session
+from ..providers.tts.engine import TTSError, pick_voice
+from ..services import content
+from ..services.common import abs_path, notify, org_dir, org_settings, record_usage, rel
+from ..services.scheduling import schedule_video
+from ..services.visuals import DBVisualSource
+from .media import MediaError
+from .quality import check_video
+from .render import RenderSpec, render_video
+from .thumbnails import KINDS, extract_frame, render_thumbnail
+
+
+class ProductionHeld(Exception):
+    pass
+
+
+def _music_file(org_id):
+    lib = org_dir(org_id, "music")
+    tracks = sorted(p for p in lib.iterdir() if p.suffix.lower() in {".mp3", ".wav", ".m4a", ".ogg"})
+    return tracks
+
+
+def create_video_row(org_id, channel_id, production_date: dt.date | None, slot_index: int | None,
+                     script_id=None) -> uuid.UUID | None:
+    """Reserve the (channel, day, slot). Returns None if another worker already owns it."""
+    with system_session() as s:
+        if production_date is not None:
+            existing = s.scalar(select(Video).where(Video.channel_id == channel_id, Video.production_date == production_date,
+                                                    Video.slot_index == slot_index))
+            if existing:
+                if existing.status == "failed":
+                    existing.status, existing.error = "queued", None
+                    return existing.id
+                return None
+        ch = s.get(Channel, channel_id)
+        cs = s.get(ChannelSettings, channel_id)
+        v = Video(org_id=org_id, channel_id=channel_id, script_id=script_id, status="queued",
+                  production_mode=ch.video_style, aspect_ratio=cs.aspect_ratio,
+                  target_duration_sec=(cs.duration_min_sec + cs.duration_max_sec) // 2,
+                  production_date=production_date, slot_index=slot_index)
+        s.add(v)
+        s.flush()
+        return v.id
+
+
+def ensure_script(video_id) -> uuid.UUID:
+    """Pick/generate topic and script for the video. Raises ProductionHeld if the script needs review."""
+    with system_session() as s:
+        v = s.get(Video, video_id)
+        if v.script_id:
+            sc = s.get(Script, v.script_id)
+            if sc.status in ("needs_review", "rejected"):
+                raise ProductionHeld("; ".join(sc.checks.get("hold_reasons") or ["Script needs review"]))
+            return v.script_id
+        org = s.get(Organization, v.org_id)
+        ch = s.get(Channel, v.channel_id)
+        cs = s.get(ChannelSettings, v.channel_id)
+        topic = s.scalar(select(ContentTopic).where(ContentTopic.channel_id == ch.id, ContentTopic.status == "new")
+                         .order_by(ContentTopic.source.desc(), ContentTopic.created_at).limit(1))
+        if not topic:
+            new = content.generate_topics(s, org, ch, cs, count=5)
+            if not new:
+                raise content.ContentError("Could not find a new, non-duplicate topic")
+            topic = new[0]
+        script = content.generate_script(s, org, ch, cs, topic)
+        v.script_id, v.title = script.id, script.title
+        if script.status == "needs_review":
+            s.flush()
+            raise ProductionHeld("; ".join(script.checks.get("hold_reasons") or ["Script needs review"]))
+        return script.id
+
+
+def render_and_package(video_id) -> None:
+    with system_session() as s:
+        v = s.get(Video, video_id)
+        org = s.get(Organization, v.org_id)
+        ch = s.get(Channel, v.channel_id)
+        cs = s.get(ChannelSettings, v.channel_id)
+        sc = s.get(Script, v.script_id)
+        st = org_settings(org)
+        v.status, v.title = "rendering", sc.title
+        voice_cfg = ch.default_voice or {}
+        try:
+            voice = pick_voice(voice_cfg, ch.language, st.get("acknowledged_voices", []))
+        except TTSError as exc:
+            raise ProductionHeld(str(exc)) from exc
+        tracks = _music_file(org.id) if cs.music_enabled else []
+        seed = int(uuid.UUID(str(video_id)).int % 10_000)
+        spec = RenderSpec(scenes=sc.scenes, language=ch.language, aspect=cs.aspect_ratio, mode=ch.video_style,
+                          voice_id=voice, speed=float(voice_cfg.get("speed", 1.0)), brand={**ch.brand, "name": ch.name},
+                          logo_file=abs_path(ch.brand["logo_path"]) if ch.brand.get("logo_path") else None,
+                          subtitles=cs.subtitles_enabled, subtitle_style=cs.subtitle_style or {},
+                          music_file=tracks[seed % len(tracks)] if tracks else None,
+                          synth_music=cs.music_enabled and not tracks, seed=seed)
+        org_id, channel_id = org.id, ch.id
+
+    out_dir = org_dir(org_id, "videos", str(channel_id))
+    out = out_dir / f"{video_id}.mp4"
+    work = org_dir(org_id, "work", str(video_id))
+    try:
+        with system_session() as s:
+            visuals = DBVisualSource(s, org_id, seed)
+            result = render_video(spec, work, out, visuals)
+            if visuals.errors:
+                notify(s, org_id, "Stock footage issues", "\n".join(visuals.errors[:5]), level="warning")
+            record_usage(s, org_id, "ffmpeg", "render", "render_video", seconds=result.render_seconds,
+                         nbytes=out.stat().st_size)
+            record_usage(s, org_id, voice.split(":")[0] if ":" in voice else "piper", "tts", "synthesize",
+                         seconds=result.tts_seconds)
+            # thumbnails from a clean (text-free) footage frame when available
+            bg = None
+            if result.clean_scenes:
+                bg = extract_frame(result.clean_scenes[0], 0.8, work / "thumb_bg.jpg")
+            v = s.get(Video, video_id)
+            ch = s.get(Channel, channel_id)
+            cs = s.get(ChannelSettings, channel_id)
+            sc = s.get(Script, v.script_id)
+            thumb_dir = org_dir(org_id, "thumbnails", str(video_id))
+            for kind in KINDS:
+                path = thumb_dir / f"{kind}.jpg"
+                bg_keep = None
+                if bg:
+                    bg_keep = thumb_dir / "background.jpg"
+                    shutil.copyfile(bg, bg_keep)
+                text = (sc.scenes[0].get("on_screen_text") or sc.title) if kind != "youtube" else sc.title
+                render_thumbnail(kind, cs.thumbnail_template, text, ch.language, {**ch.brand, "name": ch.name}, path,
+                                 background=bg_keep, subtext=ch.name,
+                                 logo=abs_path(ch.brand["logo_path"]) if ch.brand.get("logo_path") else None)
+                for old in s.scalars(select(Thumbnail).where(Thumbnail.video_id == video_id, Thumbnail.kind == kind)):
+                    s.delete(old)
+                w, h = KINDS[kind]
+                s.add(Thumbnail(org_id=org_id, video_id=video_id, kind=kind, template=cs.thumbnail_template,
+                                params={"text": text, "background": rel(bg_keep) if bg_keep else None},
+                                file_path=rel(path), width=w, height=h))
+            v.file_path, v.subtitle_path = rel(out), rel(result.srt_path)
+            v.duration_sec = Decimal(str(round(result.duration, 2)))
+            v.render_seconds = Decimal(str(round(result.render_seconds, 2)))
+            v.attributions, v.file_size = result.attributions, out.stat().st_size
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def finalize(video_id) -> str:
+    with system_session() as s:
+        v = s.get(Video, video_id)
+        org = s.get(Organization, v.org_id)
+        ch = s.get(Channel, v.channel_id)
+        cs = s.get(ChannelSettings, v.channel_id)
+        sc = s.get(Script, v.script_id)
+        content.build_metadata(s, org, ch, cs, sc, v)
+        qc = check_video(abs_path(v.file_path), v.aspect_ratio, cs.duration_min_sec, cs.duration_max_sec)
+        v.qc = qc
+        v.width, v.height = qc["width"], qc["height"]
+        if not qc["passed"]:
+            v.status, v.hold_reasons = "held", [f"Quality: {e}" for e in qc["errors"]]
+            notify(s, org.id, f"Video held: {v.title[:80]}", "\n".join(v.hold_reasons), "warning", f"/studio?video={v.id}")
+            return v.status
+        sc.status = "used"
+        v.status, v.hold_reasons = "ready", []
+        if cs.auto_publish and org_settings(org).get("auto_publish", True) and not cs.require_review:
+            schedule_video(s, org, v)
+        return v.status
+
+
+def produce(org_id, channel_id, production_date: dt.date | None = None, slot_index: int | None = None,
+            script_id=None, video_id=None) -> uuid.UUID | None:
+    if video_id is None:
+        video_id = create_video_row(org_id, channel_id, production_date, slot_index, script_id)
+        if video_id is None:
+            return None  # duplicate job: this slot is already produced or in progress
+    try:
+        ensure_script(video_id)
+        render_and_package(video_id)
+        finalize(video_id)
+    except ProductionHeld as exc:
+        with system_session() as s:
+            v = s.get(Video, video_id)
+            v.status, v.hold_reasons = "held", [str(exc)]
+            notify(s, org_id, f"Video held for review: {v.title[:80] or 'untitled'}", str(exc), "warning",
+                   f"/studio?video={video_id}")
+    except (content.ContentError, MediaError, TTSError, Exception) as exc:
+        with system_session() as s:
+            v = s.get(Video, video_id)
+            v.status, v.error = "failed", str(exc)[:2000]
+            notify(s, org_id, "Video production failed", str(exc)[:1000], "error", f"/studio?video={video_id}")
+        raise
+    return video_id
