@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     meta_app_id: str = ""
     meta_app_secret: str = ""
     meta_graph_version: str = "v25.0"
+    # Optional comma-separated overrides of the permissions requested when connecting (blank = defaults).
+    meta_facebook_scopes: str = ""
+    meta_instagram_scopes: str = ""
     tiktok_client_key: str = ""
     tiktok_client_secret: str = ""
 

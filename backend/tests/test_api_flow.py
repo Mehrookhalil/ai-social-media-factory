@@ -217,3 +217,25 @@ def test_music_library_rejects_path_tricks(client):
     assert client.delete("/api/music/..", headers=H).status_code in (400, 404)
     assert client.delete("/api/music/track.mp3", headers=H).status_code == 200
     assert client.get("/api/music").json() == []
+
+
+def test_meta_connect_requests_only_scopes_for_target(client):
+    """Facebook connect must not ask for Instagram scopes (Meta rejects them unless the app has the
+    Instagram use case) or the retired read_insights permission."""
+    import urllib.parse as up
+    r = client.put("/api/platform-config/meta", json={"client_id": "123", "client_secret": "s"}, headers=H)
+    assert r.status_code == 200, r.text
+
+    def scopes(target):
+        r = client.post(f"/api/accounts/connect/{target}", headers=H)
+        assert r.status_code == 200, r.text
+        url = up.urlparse(r.json()["url"])
+        assert url.netloc == "www.facebook.com" and url.path.endswith("/dialog/oauth")
+        q = up.parse_qs(url.query)
+        assert q["redirect_uri"][0].endswith("/api/oauth/meta/callback")
+        return set(q["scope"][0].split(","))
+
+    fb = {"pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management"}
+    assert scopes("facebook") == fb
+    assert scopes("meta") == fb
+    assert scopes("instagram") == fb | {"instagram_basic", "instagram_content_publish", "instagram_manage_insights"}

@@ -19,7 +19,7 @@ from .serialize import row
 router = APIRouter(tags=["accounts"])
 PERMISSIONS_EXPLAINED = {
     "youtube": ["youtube.upload: upload videos", "youtube.readonly: read channel & video statistics"],
-    "facebook": ["pages_manage_posts: publish Reels", "pages_read_engagement / read_insights: metrics",
+    "facebook": ["pages_manage_posts: publish Reels", "pages_read_engagement: metrics",
                  "pages_show_list: list your Pages"],
     "instagram": ["instagram_content_publish: publish Reels", "instagram_manage_insights: metrics",
                   "instagram_basic: account info"],
@@ -39,7 +39,7 @@ def list_accounts(ctx: Ctx = Depends(get_ctx)):
 
 @router.post("/accounts/connect/{platform}")
 def connect(platform: str, ctx: Ctx = Depends(admin)):
-    if platform not in ("youtube", "meta", "tiktok"):
+    if platform not in ("youtube", "meta", "facebook", "instagram", "tiktok"):
         raise HTTPException(404, "Unknown platform")
     try:
         return {"url": oauth.start(ctx.db, ctx.org_id, ctx.user_id, platform)}

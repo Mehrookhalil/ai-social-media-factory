@@ -9,7 +9,8 @@ import { useMe, useTz } from "@/components/me";
 
 const CONNECT = [
   { key: "youtube", label: "YouTube", note: "Google OAuth · YouTube Data API v3" },
-  { key: "meta", label: "Facebook Pages + Instagram", note: "Meta Login · Pages and linked Instagram Professional accounts" },
+  { key: "facebook", label: "Facebook Pages", note: "Meta Login · needs the “Manage everything on your Page” use case" },
+  { key: "instagram", label: "Instagram", note: "Meta Login · needs the Instagram use case and a Professional account linked to a Page" },
   { key: "tiktok", label: "TikTok", note: "Login Kit · Content Posting API (Direct Post)" },
 ];
 
@@ -43,7 +44,7 @@ export default function AccountsPage() {
       <PageHeader title="Social Accounts" subtitle="Accounts are authorized with each platform's official OAuth. Tokens are encrypted on the server and never sent to the browser." />
       <Suspense><Banner /></Suspense>
       <ErrorBox error={error} />
-      <div className="mb-6 grid gap-4 md:grid-cols-3">
+      <div className="mb-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {CONNECT.map((c) => (
           <Card key={c.key}>
             <div className="font-semibold">{c.label}</div>
@@ -75,7 +76,7 @@ export default function AccountsPage() {
                     <td className={`whitespace-nowrap text-xs ${expiring(a.token_expires_at) ? "text-amber-500" : ""}`}>{a.token_expires_at ? fmtDate(a.token_expires_at, tz) : "Long-lived / auto refresh"}</td>
                     <td className="whitespace-nowrap space-x-1">
                       <button className="btn btn-ghost" title="Refresh token" disabled={busy === "r" + a.id} onClick={async () => (await run("r" + a.id, () => api.post(`/accounts/${a.id}/refresh`), "Token checked")) && reload()}>{busy === "r" + a.id ? <Spinner /> : <RefreshCw className="h-4 w-4" />}</button>
-                      <button className="btn btn-ghost" title="Reconnect" onClick={() => connect(a.platform === "facebook" || a.platform === "instagram" ? "meta" : a.platform)}><ExternalLink className="h-4 w-4" /></button>
+                      <button className="btn btn-ghost" title="Reconnect" onClick={() => connect(a.platform)}><ExternalLink className="h-4 w-4" /></button>
                       <button className="btn btn-ghost" title="Settings" onClick={() => setCfg({ ...a })}><Settings2 className="h-4 w-4" /></button>
                       <button className="btn btn-danger" title="Disconnect" onClick={async () => confirm(`Disconnect ${a.name}? Tokens are revoked and deleted.`) && (await run("d" + a.id, () => api.del(`/accounts/${a.id}`), "Disconnected")) && reload()}><Unplug className="h-4 w-4" /></button>
                     </td>
