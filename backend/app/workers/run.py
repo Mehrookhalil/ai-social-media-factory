@@ -70,6 +70,7 @@ def claim_task() -> Task | None:
             return None
         t.status, t.locked_at, t.locked_by = "running", dt.datetime.now(dt.UTC), WORKER_ID
         t.attempts += 1
+        s.flush()          # persist the claim before detaching, or it is silently discarded
         s.expunge(t)
         return t
 
@@ -97,7 +98,7 @@ def finish_task(t: Task, error: str | None) -> None:
             row.status, row.finished_at, row.last_error = "done", dt.datetime.now(dt.UTC), None
         elif row.attempts < row.max_attempts:
             row.status, row.last_error = "queued", error[:4000]
-            row.run_at = dt.datetime.now(dt.UTC) + dt.timedelta(minutes=5 * row.attempts)
+            row.run_at = dt.datetime.now(dt.UTC) + dt.timedelta(minutes=5 * max(1, row.attempts))
         else:
             row.status, row.last_error, row.finished_at = "failed", error[:4000], dt.datetime.now(dt.UTC)
         row.locked_at = None

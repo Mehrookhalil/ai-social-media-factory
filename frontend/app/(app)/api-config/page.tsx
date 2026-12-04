@@ -1,0 +1,72 @@
+"use client";
+import { useState } from "react";
+import { Copy, Save } from "lucide-react";
+import { api } from "@/lib/api";
+import { useApi } from "@/lib/hooks";
+import { Badge, Card, ErrorBox, Field, PageHeader, Spinner, useAction, useToast } from "@/components/ui";
+
+const GUIDE: Record<string, { title: string; idLabel: string; secretLabel: string; steps: string[]; links: [string, string][] }> = {
+  youtube: {
+    title: "YouTube (Google Cloud)", idLabel: "OAuth Client ID", secretLabel: "OAuth Client secret",
+    steps: ["Create a project in Google Cloud Console and enable “YouTube Data API v3”.",
+      "OAuth consent screen: External, add scopes youtube.upload and youtube.readonly, add yourself as a test user.",
+      "Credentials → Create OAuth client ID → Web application → add the redirect URI shown below.",
+      "Free quota: 10,000 units/day plus a separate bucket of about 100 uploads/day. Thumbnails need a verified YouTube channel (phone verification).",
+      "While the consent screen is in Testing, refresh tokens expire after 7 days; publish the app (Google verification) for permanent access."],
+    links: [["Google Cloud Console", "https://console.cloud.google.com/apis/library/youtube.googleapis.com"], ["Quota docs", "https://developers.google.com/youtube/v3/determine_quota_cost"]],
+  },
+  meta: {
+    title: "Facebook Pages + Instagram (Meta)", idLabel: "App ID", secretLabel: "App secret",
+    steps: ["Create a Business app at developers.facebook.com and add “Facebook Login for Business”.",
+      "Add the redirect URI below to Valid OAuth Redirect URIs.",
+      "Your Instagram account must be Professional (Business or Creator) and linked to a Facebook Page.",
+      "Permissions: pages_show_list, pages_read_engagement, pages_manage_posts, read_insights, instagram_basic, instagram_content_publish, instagram_manage_insights, business_management.",
+      "In Development mode it works for accounts with a role on the app. For other accounts, submit App Review and complete Business Verification (both free)."],
+    links: [["Meta for Developers", "https://developers.facebook.com/apps/"], ["Reels publishing", "https://developers.facebook.com/docs/video-api/guides/reels-publishing"]],
+  },
+  tiktok: {
+    title: "TikTok", idLabel: "Client key", secretLabel: "Client secret",
+    steps: ["Create an app at developers.tiktok.com, add Login Kit and Content Posting API with Direct Post enabled.",
+      "Scopes: user.info.basic, user.info.stats, video.publish, video.upload, video.list.",
+      "TikTok requires an HTTPS redirect URI. For a local install use a free tunnel (e.g. Cloudflare Tunnel) and set PUBLIC_API_URL to it.",
+      "Until your app passes TikTok's audit, every post is private (SELF_ONLY) and limited to a few creators. Apply for the audit in the developer portal (free).",
+      "Each post needs your privacy choice and consent; the queue shows a Confirm dialog for that."],
+    links: [["TikTok for Developers", "https://developers.tiktok.com/apps/"], ["Content Posting API", "https://developers.tiktok.com/doc/content-posting-api-get-started"]],
+  },
+};
+
+export default function ApiConfigPage() {
+  const { data, error, loading, reload } = useApi<Record<string, any>>("/platform-config");
+  return (
+    <>
+      <PageHeader title="API Configuration" subtitle="Your own developer app credentials for each platform. All three are free to create; secrets are encrypted on the server." />
+      <ErrorBox error={error} />
+      {loading && !data ? <Spinner /> : <div className="grid gap-6 xl:grid-cols-3">{Object.entries(GUIDE).map(([k, g]) => data?.[k] && <PlatformCard key={k} name={k} g={g} c={data[k]} onSaved={reload} />)}</div>}
+    </>
+  );
+}
+
+function PlatformCard({ name, g, c, onSaved }: { name: string; g: (typeof GUIDE)[string]; c: any; onSaved: () => void }) {
+  const [id, setId] = useState(c.client_id);
+  const [secret, setSecret] = useState("");
+  const { busy, run } = useAction();
+  const toast = useToast();
+  const configured = (c.client_id && c.has_secret) || c.from_env;
+  return (
+    <Card title={<span className="flex items-center gap-2">{g.title}{configured ? <Badge color="green">configured</Badge> : <Badge color="amber">not configured</Badge>}</span>}>
+      <ol className="mb-4 list-decimal space-y-1 pl-5 text-sm text-mute">{g.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+      <div className="mb-4 flex flex-wrap gap-3 text-sm">{g.links.map(([l, u]) => <a key={u} href={u} target="_blank" rel="noreferrer" className="text-brand underline">{l}</a>)}</div>
+      <div className="space-y-3">
+        <Field label="Redirect URI (copy into the developer portal)">
+          <div className="flex gap-2"><input readOnly className="input font-mono text-xs" value={c.redirect_uri} />
+            <button className="btn btn-ghost" onClick={() => { navigator.clipboard.writeText(c.redirect_uri); toast("Copied"); }}><Copy className="h-4 w-4" /></button></div>
+        </Field>
+        {c.from_env && <p className="text-xs text-mute">Credentials are also set in the server .env file; values saved here take priority.</p>}
+        <Field label={g.idLabel}><input className="input" value={id} onChange={(e) => setId(e.target.value)} /></Field>
+        <Field label={g.secretLabel} hint={c.has_secret ? "Stored encrypted. Leave blank to keep." : undefined}><input type="password" autoComplete="off" className="input" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>
+        <button className="btn btn-primary" disabled={busy === "s"} onClick={async () => { if (await run("s", () => api.put(`/platform-config/${name}`, { client_id: id, ...(secret && { client_secret: secret }) }), "Saved")) { setSecret(""); onSaved(); } }}>
+          {busy === "s" ? <Spinner /> : <Save className="h-4 w-4" />}Save</button>
+      </div>
+    </Card>
+  );
+}

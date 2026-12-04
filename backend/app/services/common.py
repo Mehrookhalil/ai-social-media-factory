@@ -56,6 +56,13 @@ def audit(s: Session, org_id, action: str, *, user_id=None, entity: str | None =
 
 
 def notify(s: Session, org_id, title: str, body: str = "", level: str = "info", link: str | None = None) -> None:
+    """Add a notification, skipping an identical unread one from the last hour (no floods on repeated failures)."""
+    from sqlalchemy import select
+    recent = dt.datetime.now(dt.UTC) - dt.timedelta(hours=1)
+    if s.scalar(select(Notification.id).where(Notification.org_id == org_id, Notification.title == title[:300],
+                                              Notification.body == body[:4000], Notification.read_at.is_(None),
+                                              Notification.created_at >= recent).limit(1)):
+        return
     s.add(Notification(org_id=org_id, title=title[:300], body=body[:4000], level=level, link=link))
 
 
