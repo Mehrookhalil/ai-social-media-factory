@@ -13,7 +13,7 @@ services (Claude API) are optional, off by default, and blocked while *zero-paid
 |---|---|
 | Channels | Unlimited channels (tested with 20+), each with niche, language (EN/AR/UR), brand colors and logo, voice, style, duration, format, daily quota, publishing schedule and linked accounts |
 | Research and scripts | Ollama (local LLM) writes topics, hooks, scripts, CTAs, titles, descriptions, hashtags. Optional RSS sources; figures not found in sources are flagged and held. Duplicate checker, safety checks, finance disclaimers. Manual topics and scripts supported |
-| Voices | Piper neural voices (offline) and eSpeak NG (Arabic, Urdu, fallback). Each voice shows its licence; non-commercial voices are blocked |
+| Voices | Kokoro-82M natural, human-like English voices (Apache-2.0, offline, default), Piper neural voices and eSpeak NG (Arabic, Urdu, last-resort fallback). Each voice shows its licence; non-commercial voices are blocked. Every video shows which engine narrated it, and a robotic fallback is held for review |
 | Video | FFmpeg + Pillow: stock footage (Pexels/Pixabay, free keys), Ken Burns images, kinetic text, animated charts, optional local Stable Diffusion; burned-in subtitles (RTL-correct), logo, music with ducking, loudness to -14 LUFS. 9:16, 16:9, 1:1; 15 s to 10 min |
 | Quality control | Resolution, codec, black frames, loudness, silence, duration and per-platform eligibility. Failing videos are held, never published |
 | Thumbnails | 4 templates × 3 sizes, branded, editable in the dashboard |
@@ -32,7 +32,7 @@ docker compose up -d --build          # Postgres, API, worker, dashboard
 Open http://localhost:3000 and create your account. Then:
 
 1. Install [Ollama](https://ollama.com/download) and run `ollama pull llama3.1:8b` (or set the dashboard to another model).
-2. **AI Provider Settings**: download a Piper voice; optionally add free Pexels/Pixabay keys.
+2. **AI Provider Settings**: click *Download Kokoro voices* (one time, about 350 MB), then pick a voice per channel in Channel Management; optionally add free Pexels/Pixabay keys.
 3. **Channel Management**: create channels.
 4. **API Configuration** + **Social Accounts**: connect YouTube, Meta and TikTok (see [docs/PLATFORMS.md](docs/PLATFORMS.md)).
 
@@ -55,7 +55,7 @@ Without Docker, see [docs/INSTALL.md](docs/INSTALL.md).
 backend/            FastAPI API, background worker, video pipeline, publishers (Python)
   app/api/          REST endpoints (/api/docs for interactive docs)
   app/pipeline/     TTS → visuals → FFmpeg render → QC → thumbnails
-  app/providers/    LLM (Ollama, Claude), TTS (Piper, eSpeak), stock/AI visuals, platform publishers
+  app/providers/    LLM (Ollama, Claude), TTS (Kokoro, Piper, eSpeak), stock/AI visuals, platform publishers
   app/services/     content, scheduling, publishing, OAuth, analytics
   app/workers/run.py  scheduler + production + publishing loops
   tests/            pytest suite (needs a local Postgres)

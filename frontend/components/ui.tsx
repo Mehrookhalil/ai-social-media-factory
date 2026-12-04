@@ -61,6 +61,21 @@ export function Badge({ children, color }: { children: ReactNode; color?: string
   return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${BADGE[c]}`}>{String(children).replace(/_/g, " ")}</span>;
 }
 
+const VOICE_ENGINE: Record<string, [string, string]> = {
+  kokoro: ["green", "Natural voice (Kokoro)"],
+  piper: ["blue", "Neural voice (Piper)"],
+  espeak: ["red", "Robotic voice (eSpeak)"],
+};
+
+/** Which engine narrated a video, so a fallback to the robotic voice is always visible. */
+export function VoiceBadge({ voice }: { voice?: { engine?: string; voice_id?: string; fallback_reason?: string | null } }) {
+  if (!voice?.engine) return null;
+  const [color, label] = VOICE_ENGINE[voice.engine] || ["gray", voice.engine];
+  const tip = [voice.voice_id, voice.fallback_reason].filter(Boolean).join(" · ");
+  return <span title={tip} className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${BADGE[color]}`}>
+    {label}{voice.fallback_reason ? " · fallback" : ""}</span>;
+}
+
 export function Spinner({ className = "" }: { className?: string }) {
   return <Loader2 className={`h-4 w-4 animate-spin ${className}`} />;
 }

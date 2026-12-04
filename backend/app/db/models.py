@@ -220,6 +220,7 @@ class Video(Base):
     qc: Mapped[dict] = _jsonb()
     hold_reasons: Mapped[list[str]] = _text_array()
     attributions: Mapped[list] = _jsonb("[]")
+    voice: Mapped[dict] = _jsonb()          # {engine, voice_id, requested, fallback_reason}
     error: Mapped[str | None] = mapped_column(Text)
     production_date: Mapped[dt.date | None] = mapped_column(Date)
     slot_index: Mapped[int | None] = mapped_column(Integer)

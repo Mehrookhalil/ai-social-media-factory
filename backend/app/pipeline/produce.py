@@ -11,7 +11,8 @@ from sqlalchemy import select
 
 from ..db.models import (Channel, ChannelSettings, ContentTopic, Organization, Script, Thumbnail, Video)
 from ..db.session import system_session
-from ..providers.tts.engine import TTSError, pick_voice
+from ..core.config import get_settings
+from ..providers.tts.engine import TTSError, natural_voice_exists, pick_voice
 from ..services import content
 from ..services.common import abs_path, notify, org_dir, org_settings, record_usage, rel
 from ..services.scheduling import schedule_video
@@ -92,10 +93,23 @@ def render_and_package(video_id) -> None:
         st = org_settings(org)
         v.status, v.title = "rendering", sc.title
         voice_cfg = ch.default_voice or {}
-        try:
-            voice = pick_voice(voice_cfg, ch.language, st.get("acknowledged_voices", []))
-        except TTSError as exc:
-            raise ProductionHeld(str(exc)) from exc
+        acknowledged = st.get("acknowledged_voices", [])
+        language = ch.language
+    # outside the DB session: the first use of a voice may download it (Kokoro is ~350 MB)
+    try:
+        choice = pick_voice(voice_cfg, language, acknowledged)
+    except TTSError as exc:
+        raise ProductionHeld(str(exc)) from exc
+    voice = choice.voice_id
+    with system_session() as s:
+        v = s.get(Video, video_id)
+        org = s.get(Organization, v.org_id)
+        ch = s.get(Channel, v.channel_id)
+        cs = s.get(ChannelSettings, v.channel_id)
+        sc = s.get(Script, v.script_id)
+        v.voice = choice.as_dict()
+        if choice.fallback_reason:
+            notify(s, org.id, f"Voice fallback: {ch.name}", choice.fallback_reason, "warning", f"/studio?video={v.id}")
         tracks = _music_file(org.id) if cs.music_enabled else []
         seed = int(uuid.UUID(str(video_id)).int % 10_000)
         spec = RenderSpec(scenes=sc.scenes, language=ch.language, aspect=cs.aspect_ratio, mode=ch.video_style,
@@ -117,7 +131,7 @@ def render_and_package(video_id) -> None:
                 notify(s, org_id, "Stock footage issues", "\n".join(visuals.errors[:5]), level="warning")
             record_usage(s, org_id, "ffmpeg", "render", "render_video", seconds=result.render_seconds,
                          nbytes=out.stat().st_size)
-            record_usage(s, org_id, voice.split(":")[0] if ":" in voice else "piper", "tts", "synthesize",
+            record_usage(s, org_id, choice.engine, "tts", "synthesize",
                          seconds=result.tts_seconds)
             # thumbnails from a clean (text-free) footage frame when available
             bg = None
@@ -163,8 +177,16 @@ def finalize(video_id) -> str:
         qc = check_video(abs_path(v.file_path), v.aspect_ratio, cs.duration_min_sec, cs.duration_max_sec)
         v.qc = qc
         v.width, v.height = qc["width"], qc["height"]
-        if not qc["passed"]:
+        vv = v.voice or {}
+        # hold only when eSpeak was a fallback, not when the operator deliberately chose an eSpeak voice
+        robotic = (vv.get("engine") == "espeak" and not str(vv.get("requested") or "").startswith("espeak:")
+                   and get_settings().hold_on_robotic_voice and natural_voice_exists(ch.language))
+        if not qc["passed"] or robotic:
             v.status, v.hold_reasons = "held", [f"Quality: {e}" for e in qc["errors"]]
+            if robotic:
+                v.hold_reasons.append("Voice: robotic eSpeak fallback was used ("
+                                      + ((v.voice or {}).get("fallback_reason") or "no natural voice available")
+                                      + "). Download Kokoro in AI Provider Settings, then re-render, or approve as is.")
             notify(s, org.id, f"Video held: {v.title[:80]}", "\n".join(v.hold_reasons), "warning", f"/studio?video={v.id}")
             return v.status
         sc.status = "used"
