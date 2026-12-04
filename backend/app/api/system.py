@@ -293,7 +293,8 @@ def preview_voice(body: dict, ctx: Ctx = Depends(get_ctx)):
         tts.synthesize(text, vid, out, float(body.get("speed", 1.0)))
     except tts.TTSError as exc:
         raise HTTPException(422, str(exc))
-    return FileResponse(out, media_type="audio/wav")
+    from starlette.background import BackgroundTask
+    return FileResponse(out, media_type="audio/wav", background=BackgroundTask(out.unlink, missing_ok=True))
 
 
 # ------------------------------------------------------------------------------ platform app credentials
@@ -492,6 +493,14 @@ def audit_logs(ctx: Ctx = Depends(admin)):
 
 
 # ------------------------------------------------------------------------------ music library
+def _music_path(ctx: Ctx, name: str):
+    d = org_dir(ctx.org_id, "music").resolve()
+    p = (d / name).resolve()
+    if p.parent != d or name.startswith(".") or not name.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")):
+        raise HTTPException(400, "Invalid track name (use mp3, wav, m4a or ogg)")
+    return p
+
+
 @router.get("/music")
 def list_music(ctx: Ctx = Depends(get_ctx)):
     d = org_dir(ctx.org_id, "music")
@@ -500,19 +509,17 @@ def list_music(ctx: Ctx = Depends(get_ctx)):
 
 @router.post("/music")
 async def upload_music(file: UploadFile = File(...), ctx: Ctx = Depends(editor)):
-    name = (file.filename or "track").replace("/", "_").replace("\\", "_")
-    if not name.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")):
-        raise HTTPException(400, "Use mp3, wav, m4a or ogg")
+    name = (file.filename or "track").replace("/", "_").replace("\\", "_").lstrip(".")
+    dest = _music_path(ctx, name)
     data = await file.read()
     if len(data) > 50 * 1024 * 1024:
         raise HTTPException(413, "Max 50 MB")
-    (org_dir(ctx.org_id, "music") / name).write_bytes(data)
+    dest.write_bytes(data)
     audit(ctx.db, ctx.org_id, "music.upload", user_id=ctx.user_id, detail={"name": name})
     return {"ok": True}
 
 
 @router.delete("/music/{name}")
 def delete_music(name: str, ctx: Ctx = Depends(editor)):
-    p = org_dir(ctx.org_id, "music") / name.replace("/", "_")
-    p.unlink(missing_ok=True)
+    _music_path(ctx, name).unlink(missing_ok=True)
     return {"ok": True}

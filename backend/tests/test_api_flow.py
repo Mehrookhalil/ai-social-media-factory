@@ -208,3 +208,12 @@ def test_dashboard_reports_real_zeroes(client):
 def test_storage_cleanup():
     assert storage_root().exists()
     shutil.rmtree(storage_root() / "orgs", ignore_errors=True)
+
+
+def test_music_library_rejects_path_tricks(client):
+    files = {"file": ("track.mp3", b"ID3fake", "audio/mpeg")}
+    assert client.post("/api/music", files=files, headers=H).status_code == 200
+    assert [m["name"] for m in client.get("/api/music").json()] == ["track.mp3"]
+    assert client.delete("/api/music/..", headers=H).status_code in (400, 404)
+    assert client.delete("/api/music/track.mp3", headers=H).status_code == 200
+    assert client.get("/api/music").json() == []

@@ -1,0 +1,67 @@
+# AI Social Media Factory: everything runs on your own computer, free.
+#   python scripts/generate_env.py      (once: creates .env with secrets)
+#   docker compose up -d --build
+#   open http://localhost:3000
+# Optional local LLM in Docker instead of the Ollama desktop app:
+#   docker compose --profile ollama up -d   and set OLLAMA_URL=http://ollama:11434 in .env
+name: factory
+
+x-backend: &backend
+  build: { context: ., dockerfile: backend/Dockerfile }
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://factory:${POSTGRES_PASSWORD}@db:5432/factory
+    STORAGE_DIR: /app/storage
+    OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  volumes: ["storage:/app/storage"]
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: factory
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/generate_env.py first}
+      POSTGRES_DB: factory
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U factory -d factory"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "app.db.migrate"]
+    restart: "no"
+    depends_on: { db: { condition: service_healthy } }
+
+  api:
+    <<: *backend
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.workers.run"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  web:
+    build: { context: ./frontend, args: { BACKEND_URL: "http://api:8000" } }
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api]
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    volumes: ["ollama:/root/.ollama"]
+    ports: ["127.0.0.1:11434:11434"]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  storage:
+  ollama:
