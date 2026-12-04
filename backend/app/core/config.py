@@ -1,0 +1,70 @@
+"""Application settings, loaded from environment variables / .env."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+REPO_DIR = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=(REPO_DIR / ".env", BACKEND_DIR / ".env"), extra="ignore")
+
+    app_name: str = "AI Social Media Factory"
+    environment: str = "development"
+
+    # Database: local Postgres or Supabase connection string (postgresql://...)
+    database_url: str = "postgresql://postgres:postgres@localhost:5432/factory"
+
+    # Security
+    secret_key: str = Field(default="", description="JWT signing key (random 64+ chars)")
+    token_encryption_key: str = Field(default="", description="Fernet key for OAuth tokens / API keys")
+    access_token_minutes: int = 60 * 12
+    cookie_secure: bool = False
+    allow_registration: bool = True          # first user always allowed; disable after setup
+    cors_origins: str = "http://localhost:3000"
+
+    # Public URLs (OAuth redirect URIs are built from this)
+    public_api_url: str = "http://localhost:8000"
+    public_web_url: str = "http://localhost:3000"
+
+    # Storage
+    storage_dir: Path = REPO_DIR / "storage"
+
+    # Local AI
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.1:8b"
+
+    # Media tools
+    ffmpeg_bin: str = "ffmpeg"
+    ffprobe_bin: str = "ffprobe"
+    espeak_bin: str = "espeak-ng"
+    render_preset: str = "veryfast"
+    render_threads: int = 0
+
+    # Workers
+    worker_poll_seconds: float = 5.0
+    scheduler_tick_seconds: float = 60.0
+    global_kill_switch: bool = False          # hard stop for every org (env-level emergency stop)
+
+    # Platform app credentials (operator's own developer apps). Empty = integration inactive.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    meta_app_id: str = ""
+    meta_app_secret: str = ""
+    meta_graph_version: str = "v25.0"
+    tiktok_client_key: str = ""
+    tiktok_client_secret: str = ""
+
+    @property
+    def voices_dir(self) -> Path:
+        return self.storage_dir / "voices"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
