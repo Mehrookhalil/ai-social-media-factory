@@ -11,14 +11,17 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services.common import storage_root
+from conftest import email_code, signup_body
 
 H = {"X-Factory-Client": "web"}
 
 
 def new_client(uid, org="Org"):
     c = TestClient(app)
-    r = c.post("/api/auth/register", json={"email": f"user{uid()}@example.com", "password": "correct horse 123",
-                                           "organization": org}, headers=H)
+    email = f"user{uid()}@example.com"
+    r = c.post("/api/auth/register", json=signup_body(email, account_type="company", company_name=org), headers=H)
+    assert r.status_code == 200, r.text
+    r = c.post("/api/auth/verify-email", json={"email": email, "code": email_code(email)}, headers=H)
     assert r.status_code == 200, r.text
     return c
 
@@ -46,7 +49,8 @@ def test_auth_required_and_csrf(client):
 def test_login_logout(uid):
     c = TestClient(app)
     email = f"login{uid()}@example.com"
-    c.post("/api/auth/register", json={"email": email, "password": "correct horse 123"}, headers=H)
+    c.post("/api/auth/register", json=signup_body(email), headers=H)
+    c.post("/api/auth/verify-email", json={"email": email, "code": email_code(email)}, headers=H)
     c.post("/api/auth/logout", headers=H)
     assert c.post("/api/auth/login", json={"email": email, "password": "wrong password!"}, headers=H).status_code == 401
     assert c.post("/api/auth/login", json={"email": email, "password": "correct horse 123"}, headers=H).status_code == 200

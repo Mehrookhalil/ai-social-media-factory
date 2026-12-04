@@ -32,3 +32,43 @@ def database(tmp_path_factory):
 @pytest.fixture
 def uid():
     return lambda: uuid.uuid4().hex[:8]
+
+
+# ---------------------------------------------------------------------------------- outgoing email
+# Every test runs with a fake SMTP server configured; messages are captured here instead of sent.
+OUTBOX: list[dict] = []
+
+
+@pytest.fixture(autouse=True)
+def fake_smtp(monkeypatch):
+    from app.core.config import get_settings
+    from app.services import email as mail
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "smtp_host", "smtp.test.invalid")
+    monkeypatch.setattr(settings, "smtp_username", "factory@test.invalid")
+    monkeypatch.setattr(settings, "smtp_password", "app-password")
+
+    def deliver(cfg, to, subject, text, html_body):
+        OUTBOX.append({"to": to, "subject": subject, "text": text, "html": html_body, "from": cfg.from_email})
+
+    monkeypatch.setattr(mail, "deliver", deliver)
+    # Every TestClient shares one IP; lift the sign-up rate limits (one test checks them explicitly).
+    from app.api import auth as auth_api
+    for lim in (auth_api.login_limiter, auth_api.signup_limiter, auth_api.code_limiter, auth_api.email_limiter):
+        monkeypatch.setattr(lim, "limit", 10_000)
+    yield OUTBOX
+
+
+def last_email(to: str) -> dict:
+    return next(m for m in reversed(OUTBOX) if m["to"] == to.lower())
+
+
+def email_code(to: str) -> str:
+    import re
+    return re.search(r"\b(\d{6})\b", last_email(to)["text"]).group(1)
+
+
+def signup_body(email: str, password: str = "correct horse 123", **kw) -> dict:
+    return {"first_name": "Test", "last_name": "User", "account_type": "individual", "country": "SA",
+            "email": email, "password": password, **kw}

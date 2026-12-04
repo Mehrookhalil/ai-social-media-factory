@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { Copy, Save } from "lucide-react";
+import { Copy, Mail, Save, Send, Trash2 } from "lucide-react";
+import { useMe } from "@/components/me";
 import { api } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { Badge, Card, ErrorBox, Field, PageHeader, Spinner, useAction, useToast } from "@/components/ui";
@@ -41,6 +42,7 @@ export default function ApiConfigPage() {
     <>
       <PageHeader title="API Configuration" subtitle="Your own developer app credentials for each platform. All three are free to create; secrets are encrypted on the server." />
       <ErrorBox error={error} />
+      <EmailCard />
       {loading && !data ? <Spinner /> : <div className="grid gap-6 xl:grid-cols-3">{Object.entries(GUIDE).map(([k, g]) => data?.[k] && <PlatformCard key={k} name={k} g={g} c={data[k]} onSaved={reload} />)}</div>}
     </>
   );
@@ -66,6 +68,71 @@ function PlatformCard({ name, g, c, onSaved }: { name: string; g: (typeof GUIDE)
         <Field label={g.secretLabel} hint={c.has_secret ? "Stored encrypted. Leave blank to keep." : undefined}><input type="password" autoComplete="off" className="input" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>
         <button className="btn btn-primary" disabled={busy === "s"} onClick={async () => { if (await run("s", () => api.put(`/platform-config/${name}`, { client_id: id, ...(secret && { client_secret: secret }) }), "Saved")) { setSecret(""); onSaved(); } }}>
           {busy === "s" ? <Spinner /> : <Save className="h-4 w-4" />}Save</button>
+      </div>
+    </Card>
+  );
+}
+
+const GMAIL_STEPS = [
+  "Open myaccount.google.com with the Gmail account that should send the emails, go to Security, and turn on 2-Step Verification.",
+  "Open myaccount.google.com/apppasswords, type a name such as “AI Factory” and click Create.",
+  "Google shows a 16-letter password (like abcd efgh ijkl mnop). Copy it into “App password” below. You only see it once.",
+  "Enter the same Gmail address as “Gmail address”, click Save, then Send test email and check that inbox.",
+  "Free Gmail can send about 500 emails a day, which is plenty for sign-up codes and password resets.",
+];
+
+/** Install-wide outgoing email (only the installation administrator sees this). */
+function EmailCard() {
+  const { me } = useMe();
+  const { data, reload } = useApi<any>(me?.is_superadmin ? "/auth/email-config" : null, [me?.is_superadmin]);
+  const [f, setF] = useState<any>(null);
+  const [pw, setPw] = useState("");
+  const [advanced, setAdvanced] = useState(false);
+  const { busy, run } = useAction();
+  if (!me?.is_superadmin || !data) return null;
+  const v = f || data;
+  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...v, [k]: e.target.value });
+  const active = data.active_source !== "none";
+  return (
+    <Card className="mb-6" title={<span className="flex items-center gap-2"><Mail className="h-4 w-4" />Email for sign-up codes and password reset (Gmail, free)
+      {active ? <Badge color="green">{`working: ${data.active_from}`}</Badge> : <Badge color="amber">not set up</Badge>}</span>}>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div>
+          <p className="mb-2 text-sm text-mute">New accounts must confirm their email with a 6-digit code before they can sign in. Until this is set up, nobody new can sign up.</p>
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-mute">{GMAIL_STEPS.map((x, i) => <li key={i}>{x}</li>)}</ol>
+          <div className="mt-3 flex flex-wrap gap-3 text-sm">
+            <a className="text-brand underline" href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noreferrer">Turn on 2-Step Verification</a>
+            <a className="text-brand underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">Create an App Password</a>
+          </div>
+          {data.active_source === "env" && <p className="mt-3 text-xs text-mute">Currently using SMTP settings from the server .env file. Values saved here take priority.</p>}
+        </div>
+        <div className="space-y-3">
+          <Field label="Gmail address (sends the emails)"><input className="input" type="email" value={v.username} onChange={set("username")} placeholder="yourname@gmail.com" /></Field>
+          <Field label="App password" hint={data.has_password ? "Stored encrypted. Leave blank to keep it." : "16 letters from Google, spaces are fine"}>
+            <input className="input font-mono" type="password" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+          <Field label="Sender name shown in the inbox"><input className="input" value={v.from_name} onChange={set("from_name")} /></Field>
+          <button type="button" className="text-xs text-mute underline" onClick={() => setAdvanced(!advanced)}>{advanced ? "Hide" : "Show"} advanced (other email providers)</button>
+          {advanced && (
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="SMTP server"><input className="input" value={v.host} onChange={set("host")} /></Field>
+              <Field label="Port"><input className="input" type="number" value={v.port} onChange={set("port")} /></Field>
+              <Field label="Security"><select className="input" value={v.security} onChange={set("security")}>
+                <option value="starttls">STARTTLS</option><option value="ssl">SSL/TLS</option><option value="none">None</option></select></Field>
+              <div className="col-span-3"><Field label="From address (if different from the login)"><input className="input" type="email" value={v.from_email} onChange={set("from_email")} /></Field></div>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button className="btn btn-primary" disabled={busy === "save" || !v.username} onClick={async () => {
+              if (await run("save", () => api.put("/auth/email-config", { host: v.host, port: Number(v.port), security: v.security, username: v.username,
+                from_email: v.from_email || null, from_name: v.from_name, ...(pw && { password: pw }) }), "Email settings saved")) { setPw(""); setF(null); reload(); }
+            }}>{busy === "save" ? <Spinner /> : <Save className="h-4 w-4" />}Save</button>
+            <button className="btn btn-ghost" disabled={busy === "test" || !active} onClick={() => run("test", () => api.post("/auth/email-config/test", {}), `Test email sent to ${me.email}`)}>
+              {busy === "test" ? <Spinner /> : <Send className="h-4 w-4" />}Send test email</button>
+            {data.active_source === "dashboard" && <button className="btn btn-ghost" disabled={busy === "del"} onClick={async () => {
+              if (confirm("Remove the saved email settings?") && await run("del", () => api.del("/auth/email-config"), "Removed")) { setF(null); reload(); }
+            }}><Trash2 className="h-4 w-4" />Remove</button>}
+          </div>
+        </div>
       </div>
     </Card>
   );

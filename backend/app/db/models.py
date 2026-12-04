@@ -61,6 +61,14 @@ class User(Base):
     supabase_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[dt.datetime] = _created()
     last_login_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    first_name: Mapped[str | None] = mapped_column(Text)
+    last_name: Mapped[str | None] = mapped_column(Text)
+    account_type: Mapped[str] = mapped_column(Text, nullable=False, server_default="individual")
+    company_name: Mapped[str | None] = mapped_column(Text)
+    country: Mapped[str | None] = mapped_column(Text)
+    email_verified_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    password_changed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    is_superadmin: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
 
 class Membership(Base):
@@ -410,3 +418,24 @@ class SystemHeartbeat(Base):
     name: Mapped[str] = mapped_column(Text, primary_key=True)
     last_seen: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     info: Mapped[dict] = _jsonb()
+
+
+class EmailToken(Base):
+    __tablename__ = "email_tokens"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    code_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    link_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[dt.datetime] = _created()
+
+
+class SystemSetting(Base):
+    __tablename__ = "system_settings"
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[dict] = _jsonb()
+    secret_enc: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[dt.datetime] = _updated()

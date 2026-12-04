@@ -18,8 +18,9 @@ Minimum: 4 CPU cores, 8 GB RAM (16 GB recommended for an 8B LLM), 20 GB free dis
    The containers reach it at `host.docker.internal:11434`.
    Prefer Ollama in Docker? `docker compose --profile ollama up -d`, set `OLLAMA_URL=http://ollama:11434`
    in `.env`, then `docker compose exec ollama ollama pull llama3.1:8b`.
-4. Open http://localhost:3000 and create the administrator account. Then set `ALLOW_REGISTRATION=false`
-   in `.env` and `docker compose up -d` so nobody else can sign up.
+4. Open http://localhost:3000 and create the administrator account. Then set up free Gmail sending in
+   API Configuration > Email ([EMAIL.md](EMAIL.md)) so others can sign up and verify their email. To stop
+   anyone else signing up, set `ALLOW_REGISTRATION=false` in `.env` and run `docker compose up -d`.
 
 Update later: `git pull && docker compose up -d --build` (migrations run automatically).
 

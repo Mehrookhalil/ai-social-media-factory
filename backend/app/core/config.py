@@ -26,6 +26,18 @@ class Settings(BaseSettings):
     access_token_minutes: int = 60 * 12
     cookie_secure: bool = False
     allow_registration: bool = True          # first user always allowed; disable after setup
+    # Sign-up: new accounts must confirm their email (6-digit code or link) before they can sign in.
+    require_email_verification: bool = True
+    email_code_minutes: int = 30              # lifetime of verification / reset codes and links
+    # Outgoing email (SMTP). Can also be set in the dashboard > API Configuration (that takes priority).
+    # Gmail: host smtp.gmail.com, port 587, username = your Gmail address, password = a Gmail App Password.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_security: str = "starttls"           # starttls (port 587) | ssl (port 465) | none
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""                 # defaults to smtp_username
+    smtp_from_name: str = "AI Social Media Factory"
     cors_origins: str = "http://localhost:3000"
 
     # Public URLs (OAuth redirect URIs are built from this)
