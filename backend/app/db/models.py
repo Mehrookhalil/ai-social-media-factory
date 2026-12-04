@@ -403,3 +403,10 @@ class Task(Base):
     idempotency_key: Mapped[str | None] = mapped_column(Text, unique=True)
     created_at: Mapped[dt.datetime] = _created()
     finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SystemHeartbeat(Base):
+    __tablename__ = "system_heartbeats"
+    name: Mapped[str] = mapped_column(Text, primary_key=True)
+    last_seen: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    info: Mapped[dict] = _jsonb()
