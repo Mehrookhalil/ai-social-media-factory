@@ -12,6 +12,7 @@ from .common import DEFAULT_ORG_SETTINGS
 DEFAULT_PROVIDERS = [
     ("llm", "ollama", True, False, {"model": None, "temperature": 0.8}, 10),
     ("llm", "claude", False, True, {"model": "claude-opus-5-5", "max_tokens": 16000}, 50),
+    ("tts", "kokoro", True, False, {}, 5),
     ("tts", "piper", True, False, {}, 10),
     ("tts", "espeak", True, False, {}, 90),
     ("stock", "pexels", False, False, {}, 10),
@@ -25,6 +26,11 @@ DEFAULT_PROVIDERS = [
 
 def bootstrap_org(s: Session, org: Organization) -> None:
     org.settings = {**DEFAULT_ORG_SETTINGS, **(org.settings or {})}
+    ensure_default_providers(s, org)
+
+
+def ensure_default_providers(s: Session, org: Organization) -> None:
+    """Add any default provider this org lacks (new providers ship with app updates)."""
     existing = {(p.kind, p.name) for p in s.scalars(select(AIProvider).where(AIProvider.org_id == org.id))}
     cfg = get_settings()
     for kind, name, enabled, paid, config, prio in DEFAULT_PROVIDERS:

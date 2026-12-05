@@ -71,7 +71,8 @@ with `qwen2.5:7b`.
 
 ## First-time admin setup (in the dashboard)
 
-1. **AI Provider Settings**: press *Test* on Ollama. Download at least one Piper voice
+1. **AI Provider Settings**: press *Test* on Ollama. Click *Download Kokoro voices* (natural English voices,
+   about 350 MB once; they also download automatically the first time a video needs them). Optionally download a Piper voice
    (`en_GB-northern_english_male-medium` or `en_US-ljspeech-medium` are licence-safe). Arabic and Urdu use
    eSpeak NG out of the box. Voices marked *verify* need you to read their licence and tick *licence checked*.
 2. Optional, free: add a [Pexels](https://www.pexels.com/api/) and/or [Pixabay](https://pixabay.com/api/docs/)

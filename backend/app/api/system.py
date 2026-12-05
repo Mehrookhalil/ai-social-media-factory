@@ -19,7 +19,7 @@ from ..providers.llm.base import LLMError
 from ..providers.llm.claude import CLAUDE_PRICING
 from ..providers.llm.ollama import OllamaProvider
 from ..providers.tts import engine as tts
-from ..providers.tts.catalog import all_voices
+from ..providers.tts.catalog import KOKORO_VOICES, all_voices
 from ..services.analytics import recommendations
 from ..services.common import (DEFAULT_ORG_SETTINGS, audit, day_bounds_utc, dir_size, org_dir, org_settings,
                                org_today, storage_root)
@@ -181,6 +181,9 @@ def _prov_out(p: AIProvider) -> dict:
 
 @router.get("/providers")
 def list_providers(ctx: Ctx = Depends(get_ctx)):
+    from ..services.bootstrap import ensure_default_providers
+    ensure_default_providers(ctx.db, _org(ctx))  # adds providers introduced by updates (e.g. Kokoro) to existing orgs
+    ctx.db.flush()
     return [_prov_out(p) for p in ctx.db.scalars(select(AIProvider).order_by(AIProvider.kind, AIProvider.priority))]
 
 
@@ -231,6 +234,11 @@ def test_provider(provider_id: uuid.UUID, ctx: Ctx = Depends(admin)):
             m = anthropic.Anthropic(api_key=decrypt_secret(p.secret_enc) or "").models.retrieve(
                 p.config.get("model", "claude-opus-5-5"))
             return {"ok": True, "message": f"Key valid, model {m.id} available (no tokens used)"}
+        if p.name == "kokoro":
+            st_ = tts.kokoro_status()
+            return {"ok": st_["state"] == "installed",
+                    "message": "Kokoro voices ready" if st_["state"] == "installed"
+                    else f"Kokoro not ready ({st_['state']}). Click Download Kokoro voices."}
         if p.name == "piper":
             return {"ok": True, "message": f"{len(tts.installed_piper_voices())} Piper voice(s) installed"}
         if p.name == "espeak":
@@ -249,16 +257,33 @@ def claude_pricing():
 @router.get("/voices")
 def voices(ctx: Ctx = Depends(get_ctx)):
     installed = set(tts.installed_piper_voices())
+    kokoro = tts.kokoro_installed()
     ack = org_settings(_org(ctx)).get("acknowledged_voices", [])
     out = []
     for vid, v in all_voices().items():
-        out.append({"id": vid, **v, "installed": vid in installed if v["engine"] == "piper" else tts.espeak_available(),
-                    "acknowledged": vid in ack})
+        inst = {"piper": vid in installed, "kokoro": kokoro}.get(v["engine"], tts.espeak_available())
+        out.append({"id": vid, **v, "installed": inst, "acknowledged": vid in ack})
     return out
+
+
+@router.get("/voices/engines/kokoro")
+def kokoro_status(ctx: Ctx = Depends(get_ctx)):
+    return tts.kokoro_status()
+
+
+@router.post("/voices/engines/kokoro/download")
+def kokoro_download(ctx: Ctx = Depends(admin)):
+    """Starts the one-time ~350 MB download in the background; poll GET /voices/engines/kokoro."""
+    started = tts.start_kokoro_download()
+    audit(ctx.db, ctx.org_id, "voice.kokoro_download", user_id=ctx.user_id, entity="voice", entity_id="kokoro",
+          detail={"started": started})
+    return {"started": started, **tts.kokoro_status()}
 
 
 @router.post("/voices/{voice_id}/download")
 def download_voice(voice_id: str, ctx: Ctx = Depends(admin)):
+    if voice_id in KOKORO_VOICES:
+        return {"ok": True, "started": tts.start_kokoro_download(), **tts.kokoro_status()}
     try:
         tts.download_piper_voice(voice_id)
     except (tts.TTSError, httpx.HTTPError) as exc:
@@ -482,7 +507,7 @@ def health(ctx: Ctx = Depends(get_ctx)):
     except LLMError as exc:
         ollama = {"ok": False, "error": str(exc)}
     return {"database": True, "ffmpeg": ffmpeg_available(), "espeak": tts.espeak_available(),
-            "piper_voices": tts.installed_piper_voices(), "ollama": ollama, "worker": _worker_status(ctx),
+            "piper_voices": tts.installed_piper_voices(), "kokoro": tts.kokoro_status(), "ollama": ollama, "worker": _worker_status(ctx),
             "kill_switch": st.global_kill_switch, "automation_paused": org.automation_paused,
             "storage_dir": str(storage_root()), "disk_free_bytes": shutil.disk_usage(storage_root()).free}
 

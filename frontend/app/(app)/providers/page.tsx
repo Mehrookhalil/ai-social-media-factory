@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, Music, Play, PlugZap, Save, Trash2, Upload } from "lucide-react";
 import { api, fmtBytes } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
@@ -8,6 +8,7 @@ import { Badge, Card, Empty, ErrorBox, Field, PageHeader, Spinner, Toggle, useAc
 const INFO: Record<string, { title: string; desc: string; fields: [string, string][]; secret?: string; link?: string }> = {
   ollama: { title: "Ollama (local LLM)", desc: "Free, runs on your computer. Writes topics, scripts and metadata.", fields: [["url", "Server URL"], ["model", "Model (e.g. llama3.1:8b, qwen2.5:7b)"]], link: "https://ollama.com/download" },
   claude: { title: "Claude (optional, paid)", desc: "Anthropic API. Billed per token to your own API account. Blocked while zero-paid mode is on.", fields: [["model", "Model"], ["max_tokens", "Max output tokens"]], secret: "Anthropic API key", link: "https://console.anthropic.com/" },
+  kokoro: { title: "Kokoro (natural voices)", desc: "Free, offline, human-like English voices. Apache-2.0 licence: commercial use allowed. Download once in the Voices section below.", fields: [], link: "https://huggingface.co/hexgrad/Kokoro-82M" },
   piper: { title: "Piper TTS", desc: "Free, offline neural voices. Download voices below.", fields: [] },
   espeak: { title: "eSpeak NG", desc: "Free, offline. Covers Urdu and is the always-available fallback.", fields: [] },
   pexels: { title: "Pexels (free stock)", desc: "Free API key. 200 requests/hour, 20,000/month. Attribution is added to descriptions.", fields: [], secret: "Pexels API key", link: "https://www.pexels.com/api/" },
@@ -37,6 +38,7 @@ export default function ProvidersPage() {
 
       <Card title="Voices" className="mb-6">
         <ErrorBox error={voices.error} />
+        <KokoroPanel onInstalled={voices.reload} />
         <p className="mb-3 text-xs text-mute">Every voice shows its licence. "ok" = commercial use verified; "verify" = you must check and acknowledge the licence before it is used; "no" = non-commercial, always blocked.</p>
         {voices.loading && !voices.data ? <Spinner /> : (
           <div className="overflow-x-auto"><table className="tbl">
@@ -112,7 +114,7 @@ function VoiceRow({ v, onChange }: { v: any; onChange: () => void }) {
   const color = v.commercial === "ok" ? "green" : v.commercial === "verify" ? "amber" : "red";
   return (
     <tr>
-      <td className="font-mono text-xs">{v.id}</td><td>{v.lang}</td><td>{v.gender}</td><td>{v.engine}</td>
+      <td className="text-xs"><div className="font-mono">{v.id}</div>{v.label && <div className="text-mute">{v.label}{v.recommended ? " ★" : ""}</div>}</td><td>{v.lang}</td><td>{v.gender}</td><td>{v.engine}</td>
       <td className="max-w-xs text-xs"><Badge color={color}>{v.commercial}</Badge> {v.license}</td>
       <td>{v.installed ? <Badge color="green">installed</Badge> : <Badge color="gray">not downloaded</Badge>}</td>
       <td className="whitespace-nowrap space-x-1">
@@ -124,5 +126,34 @@ function VoiceRow({ v, onChange }: { v: any; onChange: () => void }) {
         }} />licence checked</label>}
       </td>
     </tr>
+  );
+}
+
+function KokoroPanel({ onInstalled }: { onInstalled: () => void }) {
+  const st = useApi<any>("/voices/engines/kokoro");
+  const { busy, run } = useAction();
+  const state = st.data?.state;
+  useEffect(() => {
+    if (state !== "downloading") return;
+    const t = setInterval(st.reload, 2000);
+    return () => clearInterval(t);
+  }, [state, st.reload]);
+  useEffect(() => { if (state === "installed") onInstalled(); }, [state, onInstalled]);
+  if (!st.data) return null;
+  const pct = st.data.total ? Math.round((100 * st.data.done) / st.data.total) : 0;
+  return (
+    <div className={`mb-4 rounded-lg border p-3 text-sm ${state === "installed" ? "border-emerald-500/40 bg-emerald-500/10" : "border-amber-500/40 bg-amber-500/10"}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="font-medium">Kokoro natural voices {state === "installed" ? <Badge color="green">ready</Badge> : state === "downloading" ? <Badge color="blue">downloading</Badge> : <Badge color="amber">not downloaded</Badge>}</div>
+          <div className="text-xs text-mute">The most human-sounding free voices (English, US and UK accents). Licence Apache-2.0: you may use them in monetized videos. One-time download of about 350 MB; after that they work offline.</div>
+          {state === "downloading" && <div className="mt-2 h-2 w-64 overflow-hidden rounded bg-panel2"><div className="h-full bg-brand" style={{ width: `${pct}%` }} /></div>}
+          {state === "downloading" && <div className="text-xs text-mute">{pct}% ({fmtBytes(st.data.done || 0)} of {st.data.total ? fmtBytes(st.data.total) : "…"})</div>}
+          {state === "failed" && <div className="text-xs text-red-500">Download failed: {st.data.error}</div>}
+        </div>
+        {state !== "installed" && state !== "downloading" && <button className="btn btn-primary" disabled={busy === "k"} onClick={async () => { if (await run("k", () => api.post("/voices/engines/kokoro/download"), "Download started")) st.reload(); }}>
+          {busy === "k" ? <Spinner /> : <Download className="h-4 w-4" />}Download Kokoro voices</button>}
+      </div>
+    </div>
   );
 }

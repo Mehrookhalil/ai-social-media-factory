@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Ban, CheckCircle2, Download, RotateCcw, Trash2 } from "lucide-react";
 import { api, fileUrl, fmtBytes, fmtDate } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
-import { Badge, Card, Empty, ErrorBox, Field, PageHeader, Spinner, useAction } from "@/components/ui";
+import { Badge, Card, Empty, ErrorBox, Field, PageHeader, Spinner, useAction, VoiceBadge } from "@/components/ui";
 import { useTz } from "@/components/me";
 
 const FILTERS = [["", "All"], ["queued,rendering", "In production"], ["held", "Held"], ["ready,scheduled", "Ready / scheduled"], ["published", "Published"], ["failed", "Failed"]];
@@ -47,7 +47,7 @@ export default function StudioPage() {
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-medium">{v.title || "(rendering…)"}</div>
                         <div className="truncate text-xs text-mute">{v.channel_name} · {v.aspect_ratio} · {v.duration_sec ? `${Math.round(v.duration_sec)}s` : "—"}</div>
-                        <div className="mt-1 flex items-center gap-2"><Badge>{v.status}</Badge><span className="text-xs text-mute">{fmtDate(v.created_at, tz)}</span></div>
+                        <div className="mt-1 flex flex-wrap items-center gap-2"><Badge>{v.status}</Badge><VoiceBadge voice={v.voice} /><span className="text-xs text-mute">{fmtDate(v.created_at, tz)}</span></div>
                       </div>
                     </button>
                   </li>
@@ -91,7 +91,8 @@ function VideoDetail({ id, onChange, onDeleted }: { id: string; onChange: () => 
               <div className="flex h-64 w-40 flex-col items-center justify-center gap-2 rounded-lg bg-panel2 text-sm text-mute">{["queued", "rendering"].includes(v.status) ? <><Spinner />{v.status}…</> : "No file"}</div>}
           </div>
           <div className="space-y-2 text-sm">
-            <div className="flex flex-wrap gap-2"><Badge>{v.status}</Badge><Badge color="purple">{v.production_mode}</Badge><Badge color="gray">{v.aspect_ratio}</Badge></div>
+            <div className="flex flex-wrap gap-2"><Badge>{v.status}</Badge><Badge color="purple">{v.production_mode}</Badge><Badge color="gray">{v.aspect_ratio}</Badge><VoiceBadge voice={v.voice} /></div>
+            {v.voice?.voice_id && <div className="text-xs text-mute">Voice: {v.voice.voice_id}{v.voice.fallback_reason && <span className="text-amber-500"> · {v.voice.fallback_reason}</span>}</div>}
             <div className="text-mute">{v.channel_name} · created {fmtDate(v.created_at, tz)}</div>
             {v.width && <div>{v.width}×{v.height} · {Number(v.duration_sec).toFixed(1)}s · {fmtBytes(v.file_size)} · rendered in {Math.round(v.render_seconds || 0)}s</div>}
             {v.error && <ErrorBox error={v.error} />}
