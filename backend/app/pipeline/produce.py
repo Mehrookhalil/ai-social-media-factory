@@ -20,7 +20,7 @@ from ..services.visuals import DBVisualSource
 from .media import MediaError
 from .quality import check_video
 from .render import RenderSpec, render_video
-from .thumbnails import KINDS, extract_frame, render_thumbnail
+from .thumbnails import KINDS, extract_frame, render_cartoon_thumbnail, render_thumbnail
 
 
 class ProductionHeld(Exception):
@@ -31,6 +31,25 @@ def _music_file(org_id):
     lib = org_dir(org_id, "music")
     tracks = sorted(p for p in lib.iterdir() if p.suffix.lower() in {".mp3", ".wav", ".m4a", ".ogg"})
     return tracks
+
+
+def _footer_disclaimer(custom: str, niche: str) -> str:
+    if custom:
+        return custom.split("\n")[0][:80]
+    n = (niche or "").lower()
+    if any(w in n for w in ("health", "fitness", "medical", "nutrition", "body", "sleep", "diet")):
+        return "Educational only, not medical advice"
+    if any(w in n for w in ("finance", "money", "invest", "stock", "crypto", "trading")):
+        return "Educational only, not financial advice"
+    return ""
+
+
+def _first_icon(scenes: list[dict]) -> str:
+    for sc in scenes:
+        for ic in sc.get("icons") or []:
+            if not str(ic).startswith("character"):
+                return str(ic)
+    return (scenes[0].get("visual_query") if scenes else "") or "bulb"
 
 
 def create_video_row(org_id, channel_id, production_date: dt.date | None, slot_index: int | None,
@@ -117,7 +136,8 @@ def render_and_package(video_id) -> None:
                           logo_file=abs_path(ch.brand["logo_path"]) if ch.brand.get("logo_path") else None,
                           subtitles=cs.subtitles_enabled, subtitle_style=cs.subtitle_style or {},
                           music_file=tracks[seed % len(tracks)] if tracks else None,
-                          synth_music=cs.music_enabled and not tracks, seed=seed)
+                          synth_music=cs.music_enabled and not tracks, seed=seed,
+                          disclaimer=_footer_disclaimer(cs.disclaimer, ch.niche))
         org_id, channel_id = org.id, ch.id
 
     out_dir = org_dir(org_id, "videos", str(channel_id))
@@ -149,13 +169,22 @@ def render_and_package(video_id) -> None:
                     bg_keep = thumb_dir / "background.jpg"
                     shutil.copyfile(bg, bg_keep)
                 text = (sc.scenes[0].get("on_screen_text") or sc.title) if kind != "youtube" else sc.title
-                render_thumbnail(kind, cs.thumbnail_template, text, ch.language, {**ch.brand, "name": ch.name}, path,
-                                 background=bg_keep, subtext=ch.name,
-                                 logo=abs_path(ch.brand["logo_path"]) if ch.brand.get("logo_path") else None)
+                template = cs.thumbnail_template
+                if ch.video_style == "doodle" or template == "cartoon":
+                    template = "cartoon"
+                    th = (sc.meta or {}).get("thumbnail") or {}
+                    text = th.get("text") or sc.title[:30]
+                    render_cartoon_thumbnail(kind, text, th.get("icon") or _first_icon(sc.scenes),
+                                             th.get("good_label", ""), th.get("bad_label", ""), path, ch.language,
+                                             variant=seed)
+                else:
+                    render_thumbnail(kind, template, text, ch.language, {**ch.brand, "name": ch.name}, path,
+                                     background=bg_keep, subtext=ch.name,
+                                     logo=abs_path(ch.brand["logo_path"]) if ch.brand.get("logo_path") else None)
                 for old in s.scalars(select(Thumbnail).where(Thumbnail.video_id == video_id, Thumbnail.kind == kind)):
                     s.delete(old)
                 w, h = KINDS[kind]
-                s.add(Thumbnail(org_id=org_id, video_id=video_id, kind=kind, template=cs.thumbnail_template,
+                s.add(Thumbnail(org_id=org_id, video_id=video_id, kind=kind, template=template,
                                 params={"text": text, "background": rel(bg_keep) if bg_keep else None},
                                 file_path=rel(path), width=w, height=h))
             v.file_path, v.subtitle_path = rel(out), rel(result.srt_path)

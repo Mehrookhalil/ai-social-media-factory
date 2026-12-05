@@ -121,8 +121,9 @@ export default function ChannelsPage() {
                 {LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
             </Field>
-            <Field label="Video style">
+            <Field label="Video style" hint="Whiteboard cartoon explainer: like a hand-drawn explainer with a pencil drawing each idea. Works in every size; for long YouTube videos pick 16:9 and 2 to 4 minutes in Settings.">
               <select className="input" value={edit.video_style} onChange={(e) => setEdit({ ...edit, video_style: e.target.value })}>
+                <option value="doodle">Whiteboard cartoon explainer (hand-drawn doodles, bullets, cartoon thumbnail)</option>
                 <option value="faceless">Faceless (stock footage + voiceover)</option>
                 <option value="animated">Animated (kinetic text, charts)</option>
                 <option value="realistic">Realistic AI visuals (local Stable Diffusion)</option>
@@ -223,7 +224,7 @@ function SettingsModal({ channel, onClose }: { channel: Channel; onClose: () => 
         </Field>
         <Field label="Thumbnail template">
           <select className="input" value={s.thumbnail_template} onChange={(e) => setS({ ...s, thumbnail_template: e.target.value })}>
-            {["bold", "split", "minimal", "headline"].map((t) => <option key={t}>{t}</option>)}
+            {["cartoon", "bold", "split", "minimal", "headline"].map((t) => <option key={t}>{t}</option>)}
           </select>
         </Field>
         <div className="md:col-span-2">

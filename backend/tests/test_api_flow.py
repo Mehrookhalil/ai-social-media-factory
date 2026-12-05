@@ -112,7 +112,7 @@ def test_ollama_script_generation(client, monkeypatch):
     ])
 
     def fake_post(url, json=None, timeout=None, **kw):
-        assert url.endswith("/api/chat") and json["format"] == "json"
+        assert url.endswith("/api/chat") and json["format"]
         body = {"message": {"content": __import__("json").dumps(next(replies))}, "prompt_eval_count": 50, "eval_count": 80}
         return httpx.Response(200, json=body, request=httpx.Request("POST", url))
 

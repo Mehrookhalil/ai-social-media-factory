@@ -20,12 +20,16 @@ class OllamaProvider(LLMProvider):
             raise LLMError(f"Ollama is not reachable at {self.url}: {exc}") from exc
         return [m["name"] for m in r.json().get("models", [])]
 
-    def generate_json(self, system: str, prompt: str) -> LLMResult:
-        body = {"model": self.model, "stream": False, "format": "json",
-                "options": {"temperature": self.temperature},
+    def generate_json(self, system: str, prompt: str, schema: dict | None = None) -> LLMResult:
+        # A JSON schema (Ollama >= 0.5 "structured outputs") keeps small local models on the exact format.
+        body = {"model": self.model, "stream": False, "format": schema or "json",
+                "options": {"temperature": self.temperature, "num_ctx": 8192},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
         try:
             r = httpx.post(f"{self.url}/api/chat", json=body, timeout=self.timeout)
+            if schema and r.status_code in (400, 500) and "format" in r.text.lower():
+                body["format"] = "json"  # older Ollama without schema support
+                r = httpx.post(f"{self.url}/api/chat", json=body, timeout=self.timeout)
         except httpx.HTTPError as exc:
             raise LLMError(f"Ollama is not reachable at {self.url}. Is `ollama serve` running? ({exc})") from exc
         if r.status_code == 404:

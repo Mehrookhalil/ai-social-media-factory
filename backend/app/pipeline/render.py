@@ -43,7 +43,7 @@ class RenderSpec:
     scenes: list[dict]
     language: str
     aspect: str
-    mode: str                       # faceless | animated | realistic
+    mode: str                       # faceless | animated | realistic | doodle
     voice_id: str
     speed: float = 1.0
     brand: dict = field(default_factory=dict)
@@ -53,6 +53,7 @@ class RenderSpec:
     music_file: Path | None = None  # operator-supplied licensed track
     synth_music: bool = True        # generated pad when no track (copyright-free)
     seed: int = 0
+    disclaimer: str = ""            # small footer text in the doodle style
 
 
 @dataclass
@@ -130,6 +131,8 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
     rnd = random.Random(spec.seed)
     if not spec.scenes:
         raise MediaError("Script has no scenes")
+    if spec.mode == "doodle":
+        return _render_doodle(spec, workdir, out_path, t_start)
 
     # 1) narration per scene
     tts_t = time.monotonic()
@@ -268,3 +271,23 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
     return RenderResult(path=out_path, srt_path=srt, duration=media_duration(out_path),
                         render_seconds=time.monotonic() - t_start, tts_seconds=tts_seconds,
                         attributions=attributions, scene_durations=durs, clean_scenes=clean)
+
+
+def _render_doodle(spec: RenderSpec, workdir: Path, out_path: Path, t_start: float) -> RenderResult:
+    """Whiteboard explainer: one continuous hand-drawn frame stream + line-timed narration."""
+    from . import doodle
+
+    res = doodle.render_doodle(spec.scenes, spec.language, spec.aspect, spec.voice_id, spec.speed, workdir,
+                               spec.brand, spec.disclaimer, spec.seed)
+    music = None
+    if spec.music_file and spec.music_file.exists():
+        music = spec.music_file
+    elif spec.synth_music:
+        music = _synth_pad(workdir / "pad.wav", res.duration, spec.seed)
+    doodle.mux(res.video_only, res.narration, music, res.duration, out_path, encode_args(21))
+    srt = out_path.with_suffix(".srt")
+    write_srt(srt, res.cues)
+    durs = [sc.dur for sc in res.scenes]
+    return RenderResult(path=out_path, srt_path=srt, duration=media_duration(out_path),
+                        render_seconds=time.monotonic() - t_start, tts_seconds=res.tts_seconds, attributions=[],
+                        scene_durations=durs, clean_scenes=[])

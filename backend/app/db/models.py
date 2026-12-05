@@ -202,6 +202,7 @@ class Script(Base):
     model: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="draft")
     checks: Mapped[dict] = _jsonb()
+    meta: Mapped[dict] = _jsonb()  # style extras, e.g. the doodle thumbnail idea
     fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[dt.datetime] = _created()
     updated_at: Mapped[dt.datetime] = _updated()
