@@ -29,7 +29,7 @@ python scripts/generate_env.py        # creates .env with random secrets
 docker compose up -d --build          # Postgres, API, worker, dashboard
 ```
 
-Open http://localhost:3000 and create your account. Then:
+Open http://localhost:3000 and create your account (sign-up with email verification: see [docs/EMAIL.md](docs/EMAIL.md) to set up free Gmail sending). Then:
 
 1. Install [Ollama](https://ollama.com/download) and run `ollama pull llama3.1:8b` (or set the dashboard to another model).
 2. **AI Provider Settings**: download a Piper voice; optionally add free Pexels/Pixabay keys.

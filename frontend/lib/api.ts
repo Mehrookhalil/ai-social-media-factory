@@ -1,10 +1,17 @@
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  data?: any;
+  constructor(status: number, message: string, data?: any) {
     super(message);
     this.status = status;
+    this.data = data;
+    this.code = data?.code;
   }
 }
+
+/** Pages anyone can open without signing in (a 401 there must not bounce to /login). */
+export const PUBLIC_PATHS = ["/login", "/signup", "/verify-email", "/forgot-password", "/reset-password"];
 
 async function request<T>(method: string, path: string, body?: unknown, isForm = false): Promise<T> {
   const headers: Record<string, string> = { "X-Factory-Client": "web" };
@@ -15,18 +22,20 @@ async function request<T>(method: string, path: string, body?: unknown, isForm =
     credentials: "same-origin",
     body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
   });
-  if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+  if (res.status === 401 && typeof window !== "undefined" && !PUBLIC_PATHS.some((p) => window.location.pathname.startsWith(p))) {
     window.location.href = "/login";
   }
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
+    let data: any;
     try {
       const j = await res.json();
+      data = j;
       msg = typeof j.detail === "string" ? j.detail : Array.isArray(j.detail)
         ? j.detail.map((d: { loc?: string[]; msg: string }) => `${(d.loc || []).slice(1).join(".")}: ${d.msg}`).join("; ")
         : msg;
     } catch { /* not json */ }
-    throw new ApiError(res.status, msg);
+    throw new ApiError(res.status, msg, data);
   }
   const ct = res.headers.get("content-type") || "";
   return (ct.includes("application/json") ? res.json() : (res.blob() as unknown)) as T;

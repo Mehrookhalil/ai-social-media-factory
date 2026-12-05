@@ -54,6 +54,9 @@ def get_ctx(request: Request) -> Iterator[Ctx]:
         user = db.get(User, user_id)
         if not membership or not user or not user.is_active:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account not active")
+        # Sessions issued before the last password change/reset are no longer valid.
+        if user.password_changed_at and int(claims.get("iat", 0)) < int(user.password_changed_at.timestamp()):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired, please sign in again")
         yield Ctx(user_id=user_id, org_id=org_id, role=membership.role, db=db,
                   ip=request.client.host if request.client else None)
 

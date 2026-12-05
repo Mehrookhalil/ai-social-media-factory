@@ -1,65 +1,73 @@
 "use client";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { Factory } from "lucide-react";
-import { api } from "@/lib/api";
-import { ErrorBox, Field, Spinner } from "@/components/ui";
+import Link from "next/link";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowRight } from "lucide-react";
+import { api, ApiError } from "@/lib/api";
+import { Spinner } from "@/components/ui";
+import { AuthShell, Notice, PasswordInput } from "@/components/auth";
 
-export default function LoginPage() {
+type Status = { first_run: boolean; registration_open: boolean; email_ready: boolean };
+
+function LoginForm() {
   const router = useRouter();
-  const [status, setStatus] = useState<{ first_run: boolean; registration_open: boolean } | null>(null);
-  const [mode, setMode] = useState<"login" | "register">("login");
-  const [form, setForm] = useState({ email: "", password: "", full_name: "", organization: "My Factory" });
+  const params = useSearchParams();
+  const [status, setStatus] = useState<Status | null>(null);
+  const [email, setEmail] = useState(params.get("email") || "");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api.get("/auth/status").then((s) => { setStatus(s); if (s.first_run) setMode("register"); }).catch((e) => setError(e.message));
-  }, []);
+    api.get<Status>("/auth/status").then((s) => {
+      if (s.first_run) router.replace("/signup");
+      else setStatus(s);
+    }).catch((e) => setError(e.message));
+  }, [router]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      if (mode === "register") await api.post("/auth/register", form);
-      else await api.post("/auth/login", { email: form.email, password: form.password });
+      await api.post("/auth/login", { email: email.trim(), password });
       router.replace("/");
     } catch (err) {
-      setError((err as Error).message);
+      const ae = err as ApiError;
+      if (ae.code === "email_not_verified") {
+        router.push(`/verify-email?email=${encodeURIComponent(ae.data?.email || email.trim())}&sent=1&from=login`);
+        return;
+      }
+      setError(ae.message);
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center p-4">
-      <form onSubmit={submit} className="card w-full max-w-md space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="rounded-xl bg-brand p-2 text-white"><Factory className="h-6 w-6" /></div>
-          <div>
-            <h1 className="text-xl font-bold">AI Social Media Factory</h1>
-            <p className="text-sm text-mute">{mode === "register" ? (status?.first_run ? "Create the administrator account" : "Create an account") : "Sign in"}</p>
-          </div>
+    <AuthShell title="Welcome back" subtitle="Sign in to your workspace to continue."
+      footer={status?.registration_open && <>New here? <Link href="/signup" className="font-medium text-brand hover:underline">Create an account</Link></>}>
+      {params.get("reset") && <Notice kind="ok">Your password was changed. Sign in with your new password.</Notice>}
+      {error && <Notice kind="err">{error}</Notice>}
+      <form onSubmit={submit} className="space-y-5">
+        <div>
+          <label htmlFor="email" className="label">Email address</label>
+          <input id="email" className="input" type="email" required autoComplete="email" placeholder="you@gmail.com"
+            value={email} onChange={(e) => setEmail(e.target.value)} />
         </div>
-        <ErrorBox error={error} />
-        {mode === "register" && (
-          <>
-            <Field label="Your name"><input className="input" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></Field>
-            <Field label="Organization / workspace name"><input className="input" required value={form.organization} onChange={(e) => setForm({ ...form, organization: e.target.value })} /></Field>
-          </>
-        )}
-        <Field label="Email"><input className="input" type="email" required autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
-        <Field label="Password" hint={mode === "register" ? "At least 10 characters" : undefined}>
-          <input className="input" type="password" required minLength={mode === "register" ? 10 : 1} autoComplete={mode === "register" ? "new-password" : "current-password"} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-        </Field>
-        <button className="btn-primary w-full" disabled={busy}>{busy && <Spinner />}{mode === "register" ? "Create account" : "Sign in"}</button>
-        {status?.registration_open && !status.first_run && (
-          <button type="button" className="w-full text-center text-sm text-mute hover:text-ink" onClick={() => setMode(mode === "login" ? "register" : "login")}>
-            {mode === "login" ? "Need an account? Register" : "Have an account? Sign in"}
-          </button>
-        )}
+        <div>
+          <div className="mb-1 flex items-center justify-between">
+            <label htmlFor="password" className="label mb-0">Password</label>
+            <Link href={`/forgot-password${email ? `?email=${encodeURIComponent(email.trim())}` : ""}`} className="text-xs font-medium text-brand hover:underline">Forgot password?</Link>
+          </div>
+          <PasswordInput id="password" value={password} onChange={setPassword} />
+        </div>
+        <button className="btn-primary w-full py-2.5" disabled={busy}>{busy ? <Spinner /> : <ArrowRight className="h-4 w-4" />}Sign in</button>
       </form>
-    </div>
+    </AuthShell>
   );
+}
+
+export default function LoginPage() {
+  return <Suspense fallback={null}><LoginForm /></Suspense>;
 }

@@ -1,0 +1,102 @@
+"use client";
+import Link from "next/link";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Building2, User, UserPlus } from "lucide-react";
+import { api } from "@/lib/api";
+import { guessCountry } from "@/lib/countries";
+import { Spinner } from "@/components/ui";
+import { AuthShell, CountrySelect, Notice, PasswordInput, PasswordStrength } from "@/components/auth";
+
+type Status = { first_run: boolean; registration_open: boolean; email_ready: boolean; verification_required: boolean };
+
+function SignupForm() {
+  const router = useRouter();
+  const [status, setStatus] = useState<Status | null>(null);
+  const [f, setF] = useState({ first_name: "", last_name: "", account_type: "individual" as "individual" | "company",
+    company_name: "", country: "", email: "", password: "", confirm: "" });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
+
+  useEffect(() => {
+    api.get<Status>("/auth/status").then(setStatus).catch((e) => setError(e.message));
+    setF((x) => ({ ...x, country: x.country || guessCountry() }));
+  }, []);
+
+  const unavailable = status && (!status.registration_open
+    ? "Sign-up is closed on this installation. Ask the administrator to create an account for you."
+    : !status.first_run && status.verification_required && !status.email_ready
+      ? "Sign-up is not available yet because outgoing email has not been set up. Please contact the administrator." : null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (f.password !== f.confirm) { setError("The two passwords do not match."); return; }
+    setBusy(true);
+    try {
+      const { confirm: _c, ...body } = f;
+      const r = await api.post<{ verification_required: boolean; email: string }>("/auth/register",
+        { ...body, email: f.email.trim(), company_name: f.account_type === "company" ? f.company_name : "" });
+      router.replace(r.verification_required ? `/verify-email?email=${encodeURIComponent(r.email)}&sent=1` : "/");
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  const typeBtn = (value: "individual" | "company", Icon: typeof User, title: string, desc: string) => (
+    <button type="button" onClick={() => set("account_type")(value)} aria-pressed={f.account_type === value}
+      className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${f.account_type === value
+        ? "border-brand bg-brand/10 ring-2 ring-brand/20" : "border-line bg-panel hover:border-brand/50"}`}>
+      <span className={`rounded-lg p-2 ${f.account_type === value ? "bg-brand text-white" : "bg-panel2 text-mute"}`}><Icon className="h-4 w-4" /></span>
+      <span><span className="block text-sm font-semibold">{title}</span><span className="block text-xs text-mute">{desc}</span></span>
+    </button>
+  );
+
+  return (
+    <AuthShell title={status?.first_run ? "Create the administrator account" : "Create your account"}
+      subtitle={status?.first_run ? "This first account manages the installation and its email settings."
+        : "Get your own private workspace in a minute. We'll email you a code to confirm it's you."}
+      footer={<>Already have an account? <Link href="/login" className="font-medium text-brand hover:underline">Sign in</Link></>}>
+      {unavailable && <Notice kind="err">{unavailable}</Notice>}
+      {error && <Notice kind="err">{error}</Notice>}
+      <form onSubmit={submit} className="space-y-5">
+        <fieldset>
+          <legend className="label">Account type</legend>
+          <div className="grid grid-cols-2 gap-3">
+            {typeBtn("individual", User, "Individual", "Creator or freelancer")}
+            {typeBtn("company", Building2, "Company", "Business or agency")}
+          </div>
+        </fieldset>
+        <div className="grid grid-cols-2 gap-3">
+          <div><label htmlFor="first" className="label">First name</label>
+            <input id="first" className="input" required maxLength={60} autoComplete="given-name" value={f.first_name} onChange={(e) => set("first_name")(e.target.value)} /></div>
+          <div><label htmlFor="last" className="label">Last name</label>
+            <input id="last" className="input" required maxLength={60} autoComplete="family-name" value={f.last_name} onChange={(e) => set("last_name")(e.target.value)} /></div>
+        </div>
+        {f.account_type === "company" && (
+          <div><label htmlFor="company" className="label">Company name</label>
+            <input id="company" className="input" required maxLength={120} autoComplete="organization" value={f.company_name} onChange={(e) => set("company_name")(e.target.value)} /></div>
+        )}
+        <div><label htmlFor="country" className="label">Country</label><CountrySelect id="country" value={f.country} onChange={set("country")} /></div>
+        <div><label htmlFor="email" className="label">Email address</label>
+          <input id="email" className="input" type="email" required autoComplete="email" placeholder="you@gmail.com" value={f.email} onChange={(e) => set("email")(e.target.value)} />
+          <p className="mt-1 text-xs text-mute">We&apos;ll send a 6-digit verification code here.</p></div>
+        <div><label htmlFor="password" className="label">Password</label>
+          <PasswordInput id="password" autoComplete="new-password" value={f.password} onChange={set("password")} />
+          <PasswordStrength password={f.password} email={f.email} /></div>
+        <div><label htmlFor="confirm" className="label">Confirm password</label>
+          <PasswordInput id="confirm" autoComplete="new-password" value={f.confirm} onChange={set("confirm")} />
+          {f.confirm && f.confirm !== f.password && <p className="mt-1 text-xs text-red-500">Passwords do not match</p>}</div>
+        <button className="btn-primary w-full py-2.5" disabled={busy || !!unavailable || !status}>
+          {busy ? <Spinner /> : <UserPlus className="h-4 w-4" />}Create account</button>
+        <p className="text-center text-xs text-mute">Your password is stored securely hashed. We only use your email for sign-in and security messages.</p>
+      </form>
+    </AuthShell>
+  );
+}
+
+export default function SignupPage() {
+  return <Suspense fallback={null}><SignupForm /></Suspense>;
+}
