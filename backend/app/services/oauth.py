@@ -23,8 +23,14 @@ from ..providers.publishers.base import AuthError
 from .common import audit, notify
 
 GOOGLE_SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
-META_SCOPES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "read_insights",
-               "business_management", "instagram_basic", "instagram_content_publish", "instagram_manage_insights"]
+# Meta only accepts scopes that belong to the use cases added to the app. A Business app with just the
+# "Manage everything on your Page" use case rejects any instagram_* scope, so Facebook and Instagram are
+# requested separately. (read_insights is not offered to Business apps; pages_read_engagement covers
+# Page video insights.)
+META_FACEBOOK_SCOPES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management"]
+META_INSTAGRAM_SCOPES = ["instagram_basic", "instagram_content_publish", "instagram_manage_insights"]
+# Connect targets on the Social Accounts page; all of them use the single "meta" OAuth redirect URI.
+META_TARGETS = ("facebook", "instagram")
 TIKTOK_SCOPES = ["user.info.basic", "user.info.stats", "video.publish", "video.upload", "video.list"]
 
 
@@ -52,7 +58,25 @@ def app_credentials(s: Session, org_id, platform: str) -> tuple[str, str]:
     return cid, secret
 
 
+def meta_scopes(target: str = "facebook") -> list[str]:
+    """Scopes for a Meta connect. META_FACEBOOK_SCOPES / META_INSTAGRAM_SCOPES in .env override the defaults."""
+    env = get_settings()
+
+    def parse(raw: str, default: list[str]) -> list[str]:
+        items = [x.strip() for x in (raw or "").replace(" ", ",").split(",") if x.strip()]
+        return items or default
+
+    fb = parse(env.meta_facebook_scopes, META_FACEBOOK_SCOPES)
+    if target == "instagram":
+        # Instagram publishing goes through the linked Page, so the Page scopes are still needed.
+        return list(dict.fromkeys(fb + parse(env.meta_instagram_scopes, META_INSTAGRAM_SCOPES)))
+    return fb
+
+
 def start(s: Session, org_id, user_id, platform: str) -> str:
+    target = platform if platform in META_TARGETS else ("facebook" if platform == "meta" else None)
+    if target:
+        platform = "meta"
     cid, _ = app_credentials(s, org_id, platform)
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
@@ -66,7 +90,7 @@ def start(s: Session, org_id, user_id, platform: str) -> str:
         return "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode(q)
     if platform == "meta":
         q = {"client_id": cid, "redirect_uri": redirect_uri(platform), "state": state, "response_type": "code",
-             "scope": ",".join(META_SCOPES)}
+             "scope": ",".join(meta_scopes(target))}
         return f"https://www.facebook.com/{get_settings().meta_graph_version}/dialog/oauth?" + urllib.parse.urlencode(q)
     if platform == "tiktok":
         q = {"client_key": cid, "redirect_uri": redirect_uri(platform), "state": state, "response_type": "code",
@@ -137,8 +161,10 @@ def complete(s: Session, platform: str, code: str, state: str) -> tuple[object, 
         perms = httpx.get(f"https://graph.facebook.com/{v}/me/permissions", params={"access_token": long_user},
                           timeout=30).json().get("data", [])
         granted = [p["permission"] for p in perms if p.get("status") == "granted"]
+        with_ig = "instagram_content_publish" in granted
+        fields = "id,name,access_token,tasks" + (",instagram_business_account{id,username}" if with_ig else "")
         pages = httpx.get(f"https://graph.facebook.com/{v}/me/accounts", timeout=30, params={
-            "fields": "id,name,access_token,tasks,instagram_business_account{id,username}",
+            "fields": fields,
             "access_token": long_user, "limit": 100}).json().get("data", [])
         if not pages:
             raise OAuthError("No Facebook Pages were shared. Re-connect and select at least one Page.")
@@ -147,7 +173,7 @@ def complete(s: Session, platform: str, code: str, state: str) -> tuple[object, 
             accounts.append(_save_account(s, org_id, "facebook", p["id"], p["name"], None, granted,
                                           p["access_token"], None, None,
                                           meta={"tasks": p.get("tasks", []), "user_token_expires_in": user_exp}))
-            ig = p.get("instagram_business_account")
+            ig = p.get("instagram_business_account") if with_ig else None
             if ig:
                 accounts.append(_save_account(s, org_id, "instagram", ig["id"], ig.get("username") or p["name"],
                                               ig.get("username"), granted, p["access_token"], None, None,

@@ -39,14 +39,19 @@ The factory marks uploads as *altered or synthetic content* (`containsSyntheticM
 **Provide:** App ID and App secret. **You need:** a Facebook Page you manage and, for Instagram, an
 Instagram **Professional** (Business or Creator) account linked to that Page.
 
-1. https://developers.facebook.com/apps → *Create app* → type **Business**.
-2. Add **Facebook Login for Business**; in its settings add the redirect URI
+1. https://developers.facebook.com/apps → *Create app* → type **Business**, and add the use case
+   **Manage everything on your Page**.
+2. In *Facebook Login for Business* settings add the redirect URI
    `http://localhost:8000/api/oauth/meta/callback`.
-3. Permissions requested: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`,
-   `read_insights`, `instagram_basic`, `instagram_content_publish`, `instagram_manage_insights`,
-   `business_management`.
-4. Paste the App ID/secret into API Configuration → Connect "Facebook Pages + Instagram". Each Page and
-   each linked Instagram account appears as its own account.
+3. **Facebook** (Connect "Facebook Pages") requests only: `pages_show_list`, `pages_read_engagement`,
+   `pages_manage_posts`, `business_management`.
+4. **Instagram** (optional, Connect "Instagram") additionally requests `instagram_basic`,
+   `instagram_content_publish`, `instagram_manage_insights`. Add the Instagram use case to the app first,
+   or Facebook shows "Invalid Scopes".
+5. Paste the App ID/secret into API Configuration, then connect. Each Page (and, for Instagram, each
+   linked Instagram account) appears as its own account.
+6. To change the requested permissions, set `META_FACEBOOK_SCOPES` / `META_INSTAGRAM_SCOPES`
+   (comma-separated) in `.env` and restart.
 
 **Approvals.** In *Development* mode the app works for people who have a role on the app (you). That is
 enough to run your own Pages. To use it with accounts of people who are not app admins/testers, submit
