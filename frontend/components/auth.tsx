@@ -162,3 +162,30 @@ export function useCountdown(initial = 0) {
   }, [left]);
   return [left, setLeft] as const;
 }
+
+/** If this browser already has a session, say so plainly instead of silently showing a form. */
+export function useSignedIn() {
+  const [me, setMe] = useState<{ email: string; full_name?: string } | null | undefined>(undefined);
+  useEffect(() => {
+    import("@/lib/api").then(({ api }) => api.get("/auth/me").then(setMe).catch(() => setMe(null)));
+  }, []);
+  return me;
+}
+
+export function SignedInPanel({ me }: { me: { email: string; full_name?: string } }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="space-y-4">
+      <Notice>This browser is already signed in as <b>{me.email}</b>. To try another account, sign out first.</Notice>
+      <div className="grid grid-cols-2 gap-3">
+        <Link href="/" className="btn-primary py-2.5">Go to dashboard</Link>
+        <button type="button" className="btn-ghost py-2.5" disabled={busy} onClick={async () => {
+          setBusy(true);
+          const { api } = await import("@/lib/api");
+          await api.post("/auth/logout").catch(() => {});
+          window.location.reload();
+        }}>Sign out</button>
+      </div>
+    </div>
+  );
+}

@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { Spinner } from "@/components/ui";
-import { AuthShell, Notice, PasswordInput } from "@/components/auth";
+import { AuthShell, Notice, PasswordInput, SignedInPanel, useSignedIn } from "@/components/auth";
 
 type Status = { first_run: boolean; registration_open: boolean; email_ready: boolean };
 
@@ -17,6 +17,7 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const signedIn = useSignedIn();
 
   useEffect(() => {
     api.get<Status>("/auth/status").then((s) => {
@@ -49,7 +50,7 @@ function LoginForm() {
       footer={status?.registration_open && <>New here? <Link href="/signup" className="font-medium text-brand hover:underline">Create an account</Link></>}>
       {params.get("reset") && <Notice kind="ok">Your password was changed. Sign in with your new password.</Notice>}
       {error && <Notice kind="err">{error}</Notice>}
-      <form onSubmit={submit} className="space-y-5">
+      {signedIn ? <SignedInPanel me={signedIn} /> : signedIn === null && <form onSubmit={submit} className="space-y-5">
         <div>
           <label htmlFor="email" className="label">Email address</label>
           <input id="email" className="input" type="email" required autoComplete="email" placeholder="you@gmail.com"
@@ -63,7 +64,7 @@ function LoginForm() {
           <PasswordInput id="password" value={password} onChange={setPassword} />
         </div>
         <button className="btn-primary w-full py-2.5" disabled={busy}>{busy ? <Spinner /> : <ArrowRight className="h-4 w-4" />}Sign in</button>
-      </form>
+      </form>}
     </AuthShell>
   );
 }
