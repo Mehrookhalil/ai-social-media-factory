@@ -160,3 +160,13 @@ def test_icon_library_is_bundled():
     p = Path(doodle_art.ASSETS / "icons" / "doodle_icons.json.gz")
     assert p.exists() and len(doodle_art.library()) > 5000
     assert json.loads(json.dumps(doodle_art.library()["brain"]))["s"]
+
+
+def test_quick_style_switch_turns_on_cartoon_thumbnail(client_factory):
+    c, make_channel, H = client_factory
+    ch = make_channel(c, video_style="faceless")
+    r = c.put(f"/api/channels/{ch['id']}/style", json={"video_style": "doodle"}, headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["video_style"] == "doodle"
+    assert r.json()["settings"]["thumbnail_template"] == "cartoon"
+    assert c.put(f"/api/channels/{ch['id']}/style", json={"video_style": "sketchy"}, headers=H).status_code == 422

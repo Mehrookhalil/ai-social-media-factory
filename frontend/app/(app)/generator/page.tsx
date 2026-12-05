@@ -6,8 +6,16 @@ import { useApi } from "@/lib/hooks";
 import { Badge, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, useAction } from "@/components/ui";
 import { useTz } from "@/components/me";
 
+const STYLES: [string, string][] = [
+  ["doodle", "✏️ Whiteboard / pencil sketch (cartoon)"],
+  ["faceless", "Faceless (stock footage)"],
+  ["animated", "Animated (kinetic text, charts)"],
+  ["realistic", "Realistic AI visuals"],
+];
+
 export default function GeneratorPage() {
-  const channels = useApi<any[]>("/channels").data || [];
+  const channelsApi = useApi<any[]>("/channels");
+  const channels = channelsApi.data || [];
   const [cid, setCid] = useState("");
   useEffect(() => { if (!cid && channels.length) setCid(channels[0].id); }, [channels, cid]);
   const topics = useApi<any[]>(cid ? `/topics?channel_id=${cid}` : null);
@@ -20,13 +28,21 @@ export default function GeneratorPage() {
   const [editing, setEditing] = useState<any | null>(null);
 
   const reloadAll = () => { topics.reload(); scripts.reload(); };
+  const channel = channels.find((c) => c.id === cid);
 
   if (!channels.length) return (<><PageHeader title="AI Content Generator" /><Empty>Create a channel first.</Empty></>);
 
   return (
     <>
       <PageHeader title="AI Content Generator" subtitle="Research topics, write scripts with the local LLM (or your own text), and send approved scripts to production."
-        actions={<select className="input w-64" value={cid} onChange={(e) => setCid(e.target.value)}>{channels.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.niche}</option>)}</select>} />
+        actions={<div className="flex flex-wrap items-center gap-2">
+          <select className="input w-64" value={cid} onChange={(e) => setCid(e.target.value)}>{channels.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.niche}</option>)}</select>
+          <select className="input w-72" title="Video style for this channel" value={channel?.video_style || "faceless"} onChange={async (e) => {
+            const style = e.target.value;
+            if (await run("style", () => api.put(`/channels/${cid}/style`, { video_style: style }), "Video style saved")) channelsApi.reload();
+          }}>
+            {STYLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select></div>} />
       <div className="grid gap-6 xl:grid-cols-2">
         <Card title="Topics" actions={<>
           <input type="number" min={1} max={15} className="input w-20" value={count} onChange={(e) => setCount(Number(e.target.value))} />
