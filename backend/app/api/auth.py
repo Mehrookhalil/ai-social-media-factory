@@ -33,8 +33,8 @@ email_limiter = RateLimiter(limit=5, window_sec=600)
 
 BAD_CODE = "That code is incorrect or has expired. Check your latest email, or ask for a new code."
 BAD_LINK = "This link is invalid, already used or expired. Ask for a new one."
-NO_EMAIL = ("Sign-up is not available yet because outgoing email has not been set up. "
-            "Please contact the administrator.")
+NO_EMAIL = ("Sign-up is paused because email sending is not connected yet (it is needed for the 6-digit code). "
+            "Administrator: sign in and open API Configuration > Email.")
 NAME_RE = re.compile(r"^[^\x00-\x1f<>]{1,60}$")
 
 

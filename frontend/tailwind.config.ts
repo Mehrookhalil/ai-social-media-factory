@@ -13,6 +13,8 @@ export default {
         mute: "rgb(var(--mute) / <alpha-value>)",
         brand: "rgb(var(--brand) / <alpha-value>)",
       },
+      keyframes: { float: { "0%, 100%": { transform: "translateY(0)" }, "50%": { transform: "translateY(-8px)" } } },
+      animation: { float: "float 5s ease-in-out infinite" },
       fontFamily: { sans: ["Inter", "Noto Sans", "Noto Sans Arabic", "system-ui", "sans-serif"] },
     },
   },

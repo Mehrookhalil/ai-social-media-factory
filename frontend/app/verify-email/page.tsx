@@ -52,7 +52,7 @@ function VerifyForm() {
 
   if (done) {
     return (
-      <AuthShell title="Email verified" subtitle="Your account is ready. Taking you to your dashboard…">
+      <AuthShell step={3} title="Email verified" subtitle="Your account is ready. Taking you to your dashboard…">
         <div className="flex flex-col items-center gap-4 py-6 text-emerald-600 dark:text-emerald-400">
           <div className="rounded-full bg-emerald-500/15 p-4"><ShieldCheck className="h-10 w-10" /></div>
           <Spinner />
@@ -74,7 +74,7 @@ function VerifyForm() {
   }
 
   return (
-    <AuthShell title="Check your inbox"
+    <AuthShell step={2} title="Check your inbox"
       subtitle={email ? <>We sent a 6-digit code to <span className="font-medium text-ink">{email}</span>. Enter it below, or click the link in the email.</>
         : "Enter the email you signed up with and the 6-digit code we sent you."}
       footer={<>Wrong email? <Link href="/signup" className="font-medium text-brand hover:underline">Sign up again</Link> · <Link href="/login" className="font-medium text-brand hover:underline">Sign in</Link></>}>

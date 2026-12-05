@@ -30,7 +30,7 @@ function SignupForm() {
   const unavailable = status && (!status.registration_open
     ? "Sign-up is closed on this installation. Ask the administrator to create an account for you."
     : !status.first_run && status.verification_required && !status.email_ready
-      ? "Sign-up is not available yet because outgoing email has not been set up. Please contact the administrator." : null);
+      ? "EMAIL_NOT_READY" : null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -58,12 +58,14 @@ function SignupForm() {
   );
 
   return (
-    <AuthShell title={status?.first_run ? "Create the administrator account" : "Create your account"}
+    <AuthShell step={1} title={status?.first_run ? "Create the administrator account" : "Create your account"}
       subtitle={status?.first_run ? "This first account manages the installation and its email settings."
         : "Get your own private workspace in a minute. We'll email you a code to confirm it's you."}
       footer={<>Already have an account? <Link href="/login" className="font-medium text-brand hover:underline">Sign in</Link></>}>
       {signedIn ? <SignedInPanel me={signedIn} /> : signedIn === undefined || !status ? null : needsEmailSetup ? <EmailSetup onDone={loadStatus} /> : <>
-      {unavailable && <Notice kind="err">{unavailable}</Notice>}
+      {unavailable === "EMAIL_NOT_READY" ? <Notice kind="err"><b>Sign-up is paused: email sending is not connected yet.</b> We need it to send your 6-digit code.
+        If you run this installation, <Link href="/login" className="underline">sign in</Link> with your administrator account and open <b>API Configuration → Email</b> to connect Gmail.</Notice>
+        : unavailable && <Notice kind="err">{unavailable}</Notice>}
       {error && <Notice kind="err">{error}</Notice>}
       <form onSubmit={submit} className="space-y-5">
         <fieldset>
