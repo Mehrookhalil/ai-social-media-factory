@@ -25,8 +25,13 @@ class ClaudeProvider(LLMProvider):
         pin, pout = CLAUDE_PRICING.get(model, (4.00, 20.00))
         return (tokens_in * pin + tokens_out * pout) / 1_000_000
 
-    def generate_json(self, system: str, prompt: str) -> LLMResult:
+    def generate_json(self, system: str, prompt: str, schema: dict | None = None) -> LLMResult:
+        import json as _json
+
         import anthropic
+
+        if schema:
+            prompt += "\n\nThe JSON must follow this JSON Schema:\n" + _json.dumps(schema)
 
         client = anthropic.Anthropic(api_key=self.api_key, max_retries=2)
         try:

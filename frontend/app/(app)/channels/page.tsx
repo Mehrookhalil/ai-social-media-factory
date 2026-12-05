@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useState } from "react";
-import { History, Pencil, Plus, Settings2, Trash2, Upload, Link2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { History, Pencil, Play, Plus, Settings2, Trash2, Upload, Link2 } from "lucide-react";
 import { api, fileUrl, fmtDate } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { Badge, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Toggle, useAction } from "@/components/ui";
@@ -9,6 +9,7 @@ import { useTz } from "@/components/me";
 const PLATFORMS = ["youtube", "tiktok", "facebook", "instagram"] as const;
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const LANGS = [["en", "English"], ["ar", "Arabic"], ["ur", "Urdu"]];
+const ENGINE_GROUPS = [["kokoro", "Natural, human-like (Kokoro)"], ["piper", "Neural (Piper)"], ["espeak", "Robotic (eSpeak)"]];
 
 type Channel = any;
 
@@ -79,6 +80,7 @@ export default function ChannelsPage() {
                     {!c.is_active && <Badge color="gray">paused</Badge>}
                   </div>
                   <div className="text-xs text-mute">{c.niche} · {c.language.toUpperCase()} · {c.video_style} · {c.daily_target}/day</div>
+                  <div className="truncate text-xs text-mute">Voice: {voiceName(voices, c.default_voice?.voice_id)}</div>
                 </div>
               </div>
               {c.description && <p className="mt-3 line-clamp-2 text-sm text-mute">{c.description}</p>}
@@ -119,18 +121,29 @@ export default function ChannelsPage() {
                 {LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
             </Field>
-            <Field label="Video style">
+            <Field label="Video style" hint="Whiteboard cartoon explainer: like a hand-drawn explainer with a pencil drawing each idea. Works in every size; for long YouTube videos pick 16:9 and 2 to 4 minutes in Settings.">
               <select className="input" value={edit.video_style} onChange={(e) => setEdit({ ...edit, video_style: e.target.value })}>
+                <option value="doodle">Whiteboard cartoon explainer (hand-drawn doodles, bullets, cartoon thumbnail)</option>
                 <option value="faceless">Faceless (stock footage + voiceover)</option>
                 <option value="animated">Animated (kinetic text, charts)</option>
                 <option value="realistic">Realistic AI visuals (local Stable Diffusion)</option>
               </select>
             </Field>
-            <Field label="Default voice" hint="Voices marked 'verify' or 'no' need acknowledgement under AI Provider Settings before use.">
-              <select className="input" value={edit.default_voice?.voice_id || ""} onChange={(e) => setEdit({ ...edit, default_voice: { ...edit.default_voice, voice_id: e.target.value } })}>
-                <option value="">Automatic (best commercial-safe voice)</option>
-                {langVoices(edit.language).map((v) => <option key={v.id} value={v.id}>{v.id} · {v.gender} · licence {v.commercial}{v.installed ? "" : " (not downloaded)"}</option>)}
-              </select>
+            <Field label="Voice" hint="Natural (Kokoro) voices sound the most human and may be used in monetized videos. A voice that is not downloaded yet downloads automatically the first time a video is made. ★ = recommended.">
+              <div className="flex gap-2">
+                <select className="input" value={edit.default_voice?.voice_id || ""} onChange={(e) => setEdit({ ...edit, default_voice: { ...edit.default_voice, voice_id: e.target.value } })}>
+                  <option value="">Automatic (best natural voice available)</option>
+                  {ENGINE_GROUPS.map(([eng, title]) => {
+                    const list = langVoices(edit.language).filter((v) => v.engine === eng);
+                    return list.length > 0 && <optgroup key={eng} label={title}>
+                      {list.map((v) => <option key={v.id} value={v.id} disabled={v.commercial === "no"}>
+                        {v.label ? `${v.label}${v.recommended ? " ★" : ""}` : `${v.id} · ${v.gender}`}{v.commercial !== "ok" ? ` · licence ${v.commercial}` : ""}{v.installed ? "" : " (downloads on first use)"}
+                      </option>)}
+                    </optgroup>;
+                  })}
+                </select>
+                <VoicePreview voiceId={edit.default_voice?.voice_id} speed={Number(edit.default_voice?.speed || 1)} voices={voices} />
+              </div>
             </Field>
             <Field label={`Voice speed: ${Number(edit.default_voice?.speed || 1).toFixed(2)}x`}>
               <input type="range" min={0.5} max={2} step={0.05} className="w-full" value={edit.default_voice?.speed || 1}
@@ -211,7 +224,7 @@ function SettingsModal({ channel, onClose }: { channel: Channel; onClose: () => 
         </Field>
         <Field label="Thumbnail template">
           <select className="input" value={s.thumbnail_template} onChange={(e) => setS({ ...s, thumbnail_template: e.target.value })}>
-            {["bold", "split", "minimal", "headline"].map((t) => <option key={t}>{t}</option>)}
+            {["cartoon", "bold", "split", "minimal", "headline"].map((t) => <option key={t}>{t}</option>)}
           </select>
         </Field>
         <div className="md:col-span-2">
@@ -310,4 +323,29 @@ function HistoryModal({ channel, onClose }: { channel: Channel; onClose: () => v
       )}
     </Modal>
   );
+}
+
+function voiceName(voices: any[], id?: string | null) {
+  if (!id) return "Automatic";
+  const v = voices.find((x) => x.id === id);
+  if (!v) return id;
+  const kind = v.engine === "kokoro" ? "natural" : v.engine === "espeak" ? "robotic" : "neural";
+  return `${v.label ? v.label.split(":")[0] : v.id} (${kind})`;
+}
+
+function VoicePreview({ voiceId, speed, voices }: { voiceId?: string; speed: number; voices: any[] }) {
+  const { busy, run } = useAction();
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const v = voices.find((x) => x.id === voiceId);
+  const disabled = !v || !v.installed || busy === "p";
+  const title = !voiceId ? "Pick a voice to preview it" : v && !v.installed
+    ? (v.engine === "kokoro" ? "Download Kokoro in AI Provider Settings to preview" : "Download this voice in AI Provider Settings to preview")
+    : "Play a short sample";
+  return <button type="button" className="btn btn-ghost shrink-0" title={title} disabled={disabled} onClick={() => run("p", async () => {
+    const sample: Record<string, string> = { en: "Hi! This is how your videos will sound. Small steps, done every day, add up to big results.", ar: "العادات الصغيرة تصنع فرقاً كبيراً.", ur: "چھوٹی عادتیں بڑا فرق پیدا کرتی ہیں۔" };
+    const blob = await api.post<Blob>("/voices/preview", { voice_id: voiceId, speed, text: sample[v?.lang] || sample.en });
+    audio.current?.pause();
+    audio.current = new Audio(URL.createObjectURL(blob));
+    await audio.current.play();
+  })}>{busy === "p" ? <Spinner /> : <Play className="h-4 w-4" />}Preview</button>;
 }

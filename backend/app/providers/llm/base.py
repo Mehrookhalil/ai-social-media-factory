@@ -55,5 +55,6 @@ class LLMProvider:
     name = "base"
     is_paid = False
 
-    def generate_json(self, system: str, prompt: str) -> LLMResult:  # pragma: no cover - interface
+    def generate_json(self, system: str, prompt: str, schema: dict | None = None) -> LLMResult:  # pragma: no cover
+        """schema: optional JSON Schema the reply must follow (Ollama enforces it; others get it as guidance)."""
         raise NotImplementedError

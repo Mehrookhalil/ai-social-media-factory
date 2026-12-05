@@ -11,6 +11,7 @@ TEST_DB = os.environ.get("TEST_DB_NAME", "factory_test")
 os.environ["DATABASE_URL"] = ADMIN_DSN.rsplit("/", 1)[0] + "/" + TEST_DB
 os.environ.setdefault("SECRET_KEY", "test-secret-key-" + "x" * 40)
 os.environ.setdefault("TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
+os.environ.setdefault("TTS_AUTO_DOWNLOAD", "false")  # tests must not fetch ~350 MB of voices
 
 
 @pytest.fixture(scope="session", autouse=True)

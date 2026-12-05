@@ -40,7 +40,7 @@ class ChannelIn(BaseModel):
     language: str = Field(default="en", pattern=r"^[a-z]{2}$")
     brand: BrandIn = BrandIn()
     default_voice: VoiceIn = VoiceIn()
-    video_style: str = Field(default="faceless", pattern="^(faceless|animated|realistic)$")
+    video_style: str = Field(default="faceless", pattern="^(faceless|animated|realistic|doodle)$")
     content_strategy: str = Field(default="", max_length=4000)
     daily_target: int = Field(default=1, ge=0, le=100)
     is_active: bool = True
@@ -59,7 +59,7 @@ class SettingsIn(BaseModel):
     music_enabled: bool = True
     subtitles_enabled: bool = True
     subtitle_style: dict = {}
-    thumbnail_template: str = Field(default="bold", pattern="^(bold|split|minimal|headline)$")
+    thumbnail_template: str = Field(default="bold", pattern="^(bold|split|minimal|headline|cartoon)$")
     llm_provider: str | None = None
     auto_publish: bool = True
     require_review: bool = False

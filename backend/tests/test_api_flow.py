@@ -112,7 +112,7 @@ def test_ollama_script_generation(client, monkeypatch):
     ])
 
     def fake_post(url, json=None, timeout=None, **kw):
-        assert url.endswith("/api/chat") and json["format"] == "json"
+        assert url.endswith("/api/chat") and json["format"]
         body = {"message": {"content": __import__("json").dumps(next(replies))}, "prompt_eval_count": 50, "eval_count": 80}
         return httpx.Response(200, json=body, request=httpx.Request("POST", url))
 
@@ -174,6 +174,37 @@ def test_full_production_pipeline_and_manual_fallback(client):
     r = client.post(f"/api/videos/{v['id']}/thumbnails", json={"kind": "youtube", "template": "split",
                                                                "text": "Read 10 Pages"}, headers=H)
     assert r.status_code == 200 and r.json()["template"] == "split"
+
+
+def test_robotic_fallback_is_visible_and_held(client):
+    """Channel asks for a Kokoro voice that is not available: the video is made with eSpeak, labelled as a
+    fallback, and held for review instead of being published silently."""
+    from app.workers.run import claim_task, finish_task, run_task
+
+    ch = make_channel(client, name="Finance", video_style="animated")
+    r = client.put(f"/api/channels/{ch['id']}", json={**{k: ch[k] for k in ("name", "niche", "language", "video_style",
+                                                                         "daily_target")},
+                                                       "default_voice": {"voice_id": "kokoro:am_michael", "speed": 1.0}},
+                   headers=H)
+    assert r.status_code == 200, r.text
+    assert any(v["id"] == "kokoro:am_michael" and v["engine"] == "kokoro" and not v["installed"]
+               for v in client.get("/api/voices").json())
+    sc = client.post("/api/scripts", json={"channel_id": ch["id"], "title": "Pay Yourself First",
+                                           "text": "Pay yourself first. Save before you spend. Small amounts add up."},
+                     headers=H).json()
+    v = client.post("/api/videos", json={"channel_id": ch["id"], "script_id": sc["id"]}, headers=H).json()
+    t = claim_task()
+    while t and t.payload.get("video_id") != v["id"]:
+        finish_task(t, None)
+        t = claim_task()
+    run_task(t)
+    finish_task(t, None)
+    vid = client.get(f"/api/videos/{v['id']}").json()
+    assert vid["voice"]["engine"] == "espeak" and vid["voice"]["requested"] == "kokoro:am_michael"
+    assert "kokoro:am_michael" in vid["voice"]["fallback_reason"]
+    assert vid["status"] == "held" and any(h.startswith("Voice:") for h in vid["hold_reasons"])
+    assert client.post(f"/api/videos/{v['id']}/approve", headers=H).status_code == 200  # operator may accept it
+    assert any(p["name"] == "kokoro" for p in client.get("/api/providers").json())
 
 
 def test_quota_planning_is_idempotent_and_limited(client):

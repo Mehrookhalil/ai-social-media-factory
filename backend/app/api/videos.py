@@ -166,7 +166,7 @@ def update_caption(video_id: uuid.UUID, platform: str, body: CaptionIn, ctx: Ctx
 # ------------------------------------------------------------------------- thumbnails
 class ThumbIn(BaseModel):
     kind: str = Field(pattern="^(youtube|vertical|square)$")
-    template: str = Field(pattern="^(bold|split|minimal|headline)$")
+    template: str = Field(pattern="^(bold|split|minimal|headline|cartoon)$")
     text: str = Field(min_length=1, max_length=90)
     use_background: bool = True
     primary_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
@@ -191,8 +191,12 @@ def edit_thumbnail(video_id: uuid.UUID, body: ThumbIn, ctx: Ctx = Depends(editor
     if body.accent_color:
         brand["accent_color"] = body.accent_color
     out = org_dir(ctx.org_id, "thumbnails", str(v.id)) / f"{body.kind}-{uuid.uuid4().hex[:6]}.jpg"
+    cartoon = None
+    if body.template == "cartoon" and v.script_id:
+        sc = ctx.db.get(Script, v.script_id)
+        cartoon = dict(((sc.meta or {}).get("thumbnail") or {})) if sc else None
     render_thumbnail(body.kind, body.template, body.text, ch.language, brand, out, background=bg, subtext=ch.name,
-                     logo=abs_path(ch.brand["logo_path"]) if ch.brand.get("logo_path") else None)
+                     logo=abs_path(ch.brand["logo_path"]) if ch.brand.get("logo_path") else None, cartoon=cartoon)
     if old:
         if path_belongs_to_org(old.file_path, ctx.org_id) and "background" not in old.file_path:
             abs_path(old.file_path).unlink(missing_ok=True)

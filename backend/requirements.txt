@@ -1,4 +1,4 @@
-# Versions tested together. All are free/open-source (MIT/BSD/Apache/GPL-for-piper engine).
+# Versions tested together. All are free/open-source (MIT/BSD/Apache/GPL-for-piper engine; kokoro-onnx MIT, Kokoro-82M weights Apache-2.0).
 fastapi==0.165.1
 uvicorn[standard]==0.55.0
 SQLAlchemy==2.1.9
@@ -16,3 +16,4 @@ piper-tts==1.9.0
 feedparser==6.0.14
 tzdata==2026.6
 anthropic==2.17.0
+kokoro-onnx==0.6.1

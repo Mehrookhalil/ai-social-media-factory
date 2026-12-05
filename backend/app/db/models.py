@@ -202,6 +202,7 @@ class Script(Base):
     model: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="draft")
     checks: Mapped[dict] = _jsonb()
+    meta: Mapped[dict] = _jsonb()  # style extras, e.g. the doodle thumbnail idea
     fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[dt.datetime] = _created()
     updated_at: Mapped[dt.datetime] = _updated()
@@ -228,6 +229,7 @@ class Video(Base):
     qc: Mapped[dict] = _jsonb()
     hold_reasons: Mapped[list[str]] = _text_array()
     attributions: Mapped[list] = _jsonb("[]")
+    voice: Mapped[dict] = _jsonb()          # {engine, voice_id, requested, fallback_reason}
     error: Mapped[str | None] = mapped_column(Text)
     production_date: Mapped[dt.date | None] = mapped_column(Date)
     slot_index: Mapped[int | None] = mapped_column(Integer)

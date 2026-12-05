@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from ..db.models import Caption, Channel, ChannelSettings, ContentTopic, Organization, Script, Video
 from ..providers.llm.base import LLMError, LLMResult
 from . import content_checks as cc
+from . import doodle_script
 from .common import record_usage
 from .providers import get_llm
 
@@ -27,11 +28,11 @@ class ContentError(RuntimeError):
 
 
 def _llm_call(s: Session, org: Organization, channel_settings: ChannelSettings | None, system: str, prompt: str,
-              operation: str) -> LLMResult:
+              operation: str, schema: dict | None = None) -> LLMResult:
     llm = get_llm(s, org, channel_settings.llm_provider if channel_settings else None)
     t0 = time.monotonic()
     try:
-        res = llm.generate_json(system, prompt)
+        res = llm.generate_json(system, prompt, schema=schema) if schema else llm.generate_json(system, prompt)
     except LLMError as exc:
         raise ContentError(str(exc)) from exc
     record_usage(s, org.id, res.provider, "llm", operation, units=1, tokens_in=res.tokens_in,
@@ -146,8 +147,49 @@ def _target_words(cs: ChannelSettings, language: str) -> tuple[int, int]:
     return int(target_sec * wps), int(target_sec)
 
 
+def generate_doodle_script(s: Session, org: Organization, channel: Channel, cs: ChannelSettings,
+                           topic: ContentTopic) -> Script:
+    """Whiteboard explainer: hook, sections with line-by-line bullets, recap, end card, thumbnail idea."""
+    _, secs = _target_words(cs, channel.language)
+    sources = topic.sources or []
+    src_txt = "\n".join(f"- {x.get('title')} ({x.get('published_at') or 'undated'}): {(x.get('summary') or '')[:300]}"
+                        for x in sources) or "(no sources: avoid specific figures)"
+    previous = s.scalars(select(Script.full_text).where(Script.org_id == org.id)
+                         .order_by(Script.created_at.desc()).limit(200)).all()
+
+    def call(system, prompt, schema, operation):
+        return _llm_call(s, org, cs, system, prompt, operation, schema=schema)
+
+    last_err = None
+    for attempt in range(2):
+        try:
+            d = doodle_script.generate(call, channel, cs, topic, LANG_NAMES.get(channel.language, channel.language),
+                                       src_txt, secs)
+        except ValueError as exc:
+            last_err = str(exc)
+            continue
+        full = " ".join(sc["narration"] for sc in d["scenes"])
+        script = Script(org_id=org.id, channel_id=channel.id, topic_id=topic.id, language=channel.language,
+                        title=d["title"][:200], hook=d["hook"], body=full, cta=d["cta"], full_text=full,
+                        scenes=d["scenes"], sources=sources, provider=d["provider"], model=d["model"],
+                        meta=d["meta"], fingerprint=cc.fingerprint(full))
+        checks = cc.check_script(full, channel.niche, sources, list(previous))
+        script.checks = checks
+        if checks["duplicate_similarity"] >= 0.45 and attempt == 0:
+            last_err = "duplicate"
+            continue
+        script.status = "approved" if checks["passed"] and not cs.require_review else "needs_review"
+        s.add(script)
+        topic.status = "used"
+        s.flush()
+        return script
+    raise ContentError(f"Could not write a whiteboard script ({last_err})")
+
+
 def generate_script(s: Session, org: Organization, channel: Channel, cs: ChannelSettings,
                     topic: ContentTopic) -> Script:
+    if channel.video_style == "doodle":
+        return generate_doodle_script(s, org, channel, cs, topic)
     words, secs = _target_words(cs, channel.language)
     scenes_n = max(3, min(14, secs // 6))
     sources = topic.sources or []

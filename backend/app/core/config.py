@@ -55,6 +55,13 @@ class Settings(BaseSettings):
     ffmpeg_bin: str = "ffmpeg"
     ffprobe_bin: str = "ffprobe"
     espeak_bin: str = "espeak-ng"
+    # Kokoro model file: kokoro-v1.0.onnx (best quality, ~325 MB, ~750 MB RAM while speaking)
+    # or kokoro-v1.0.int8.onnx (~90 MB, ~575 MB RAM, slightly less natural)
+    kokoro_model_file: str = "kokoro-v1.0.onnx"
+    tts_auto_download: bool = True            # download a channel's voice automatically on first use
+    # Hold a video for review instead of publishing it with the robotic eSpeak voice when a natural
+    # voice exists for its language
+    hold_on_robotic_voice: bool = True
     render_preset: str = "veryfast"
     render_threads: int = 0
 
