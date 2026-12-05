@@ -66,6 +66,7 @@ class RenderResult:
     attributions: list[dict]
     scene_durations: list[float]
     clean_scenes: list[Path] = field(default_factory=list)  # scenes with stock/AI footage and no text
+    chapters: list[dict] = field(default_factory=list)      # [{"start": sec, "title": str, "layout": str}]
 
 
 def _cover_filter(w: int, h: int) -> str:
@@ -268,9 +269,15 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
     ffmpeg(*args, "-filter_complex", ";".join(fg), "-map", f"[{vlabel}]", "-map", "[aout]",
            *encode_args(21), "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", f"{total:.3f}",
            "-movflags", "+faststart", str(out_path))
+    starts, acc = [], 0.0
+    for d in durs:
+        starts.append(acc)
+        acc += d
+    chapters = [{"start": round(st, 2), "title": sc.get("on_screen_text") or "", "layout": "section"}
+                for st, sc in zip(starts, spec.scenes)]
     return RenderResult(path=out_path, srt_path=srt, duration=media_duration(out_path),
                         render_seconds=time.monotonic() - t_start, tts_seconds=tts_seconds,
-                        attributions=attributions, scene_durations=durs, clean_scenes=clean)
+                        attributions=attributions, scene_durations=durs, clean_scenes=clean, chapters=chapters)
 
 
 def _render_doodle(spec: RenderSpec, workdir: Path, out_path: Path, t_start: float) -> RenderResult:
@@ -290,4 +297,6 @@ def _render_doodle(spec: RenderSpec, workdir: Path, out_path: Path, t_start: flo
     durs = [sc.dur for sc in res.scenes]
     return RenderResult(path=out_path, srt_path=srt, duration=media_duration(out_path),
                         render_seconds=time.monotonic() - t_start, tts_seconds=res.tts_seconds, attributions=[],
-                        scene_durations=durs, clean_scenes=[])
+                        scene_durations=durs, clean_scenes=[],
+                        chapters=[{"start": round(sc.start, 2), "title": sc.title, "layout": sc.layout}
+                                  for sc in res.scenes])

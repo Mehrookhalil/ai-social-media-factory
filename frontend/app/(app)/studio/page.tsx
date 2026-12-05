@@ -138,16 +138,39 @@ function VideoDetail({ id, onChange, onDeleted }: { id: string; onChange: () => 
       {canPublish && <PublishCard id={id} v={v} onDone={() => { reload(); onChange(); }} />}
 
       {v.thumbnails?.length > 0 && <Card title="Thumbnails" actions={<a className="btn btn-ghost" href={`/thumbnails?video=${id}`}>Edit thumbnails</a>}>
-        <div className="flex flex-wrap items-end gap-4">{v.thumbnails.map((t: any) => <div key={t.id} className="text-center text-xs text-mute"><img src={fileUrl(t.file_path)} alt="" className="mb-1 max-h-40 rounded" />{t.kind} · {t.template}</div>)}</div>
+        <div className="flex flex-wrap items-end gap-4">{v.thumbnails.map((t: any) => <div key={t.id} className="text-center text-xs text-mute"><img src={`${fileUrl(t.file_path)}?v=${encodeURIComponent(t.file_path)}`} alt="" className="mb-1 max-h-40 rounded" />{t.kind === "youtube" ? "YouTube (main)" : t.kind} · {t.template}</div>)}</div>
+        {v.meta?.thumbnail_variants?.length > 0 && <div className="mt-4 border-t border-line pt-4">
+          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-mute">More YouTube thumbnails</div>
+          <p className="mb-3 text-xs text-mute">Upload these in YouTube Studio under "Test &amp; Compare" to let YouTube pick the one that gets the most views, or make one the main thumbnail here.</p>
+          <div className="flex flex-wrap items-end gap-4">{v.meta.thumbnail_variants.map((t: any) => <div key={t.name} className="text-center text-xs">
+            <img src={`${fileUrl(t.file_path)}?v=${encodeURIComponent(t.file_path)}`} alt="" className="mb-2 max-h-40 rounded" />
+            <div className="flex justify-center gap-2">
+              <button className="btn btn-ghost" onClick={() => act("tv" + t.name, () => api.post(`/videos/${id}/thumbnails/use-variant`, { name: t.name }), "Main thumbnail changed")}>Use as main</button>
+              <a className="btn btn-ghost" href={fileUrl(t.file_path)} download><Download className="h-4 w-4" /></a>
+            </div></div>)}</div>
+        </div>}
       </Card>}
 
-      {v.captions?.length > 0 && <Card title="Platform metadata">
+      {v.meta?.title_ideas?.length > 1 && <Card title="Title ideas">
+        <ul className="divide-y divide-line">{v.meta.title_ideas.map((t: string, i: number) => {
+          const yt = (v.captions || []).find((c: any) => c.platform === "youtube");
+          const current = yt?.title === t;
+          return <li key={i} className="flex items-center gap-3 py-2 text-sm"><span className="flex-1">{t}</span>
+            {current ? <Badge color="green">in use</Badge> : yt && <button className="btn btn-ghost" onClick={() => act("ti" + i, async () => {
+              for (const c of (v.captions || []).filter((c: any) => ["youtube", "facebook"].includes(c.platform)))
+                await api.put(`/videos/${id}/captions/${c.platform}`, { title: t, description: c.description, hashtags: c.hashtags, tags: c.tags, category: c.category });
+            }, "Title updated for YouTube and Facebook")}>Use this title</button>}</li>;
+        })}</ul>
+      </Card>}
+
+      {v.captions?.length > 0 && <Card title="Title, description & tags (edit before posting)">
         <div className="grid gap-3 md:grid-cols-2">
           {v.captions.map((c: any) => (
             <div key={c.id} className="rounded-lg border border-line p-3 text-sm">
               <div className="mb-1 flex items-center justify-between"><span className="font-medium capitalize">{c.platform}</span><button className="text-xs text-brand" onClick={() => setCap({ ...c, _h: c.hashtags.join(" "), _t: c.tags.join(", ") })}>Edit</button></div>
               <div className="font-medium">{c.title}</div>
-              <p className="mt-1 line-clamp-4 whitespace-pre-line text-xs text-mute">{c.description}</p>
+              <p className="mt-1 max-h-56 overflow-y-auto whitespace-pre-line text-xs text-mute">{c.description}</p>
+              {c.tags?.length > 0 && <div className="mt-2 text-xs text-mute"><span className="font-medium">Tags:</span> {c.tags.join(", ")}</div>}
               <div className="mt-1 text-xs text-brand">{c.hashtags.join(" ")}</div>
             </div>
           ))}
@@ -155,7 +178,7 @@ function VideoDetail({ id, onChange, onDeleted }: { id: string; onChange: () => 
         {cap && <div className="mt-4 space-y-3 rounded-lg border border-brand/50 p-3">
           <div className="font-medium capitalize">Edit {cap.platform}</div>
           <Field label="Title"><input className="input" value={cap.title} onChange={(e) => setCap({ ...cap, title: e.target.value })} /></Field>
-          <Field label="Description / caption"><textarea className="input" rows={6} value={cap.description} onChange={(e) => setCap({ ...cap, description: e.target.value })} /></Field>
+          <Field label="Description / caption"><textarea className="input" rows={16} value={cap.description} onChange={(e) => setCap({ ...cap, description: e.target.value })} /></Field>
           <Field label="Hashtags (space separated)"><input className="input" value={cap._h} onChange={(e) => setCap({ ...cap, _h: e.target.value })} /></Field>
           <Field label="Tags / keywords (comma separated)"><input className="input" value={cap._t} onChange={(e) => setCap({ ...cap, _t: e.target.value })} /></Field>
           <div className="flex justify-end gap-2"><button className="btn btn-ghost" onClick={() => setCap(null)}>Cancel</button>

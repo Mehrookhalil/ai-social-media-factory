@@ -1,6 +1,7 @@
 """Thumbnail / cover generator (Pillow). Templates are deterministic and editable from the UI."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
@@ -42,7 +43,9 @@ def render_thumbnail(kind: str, template: str, text: str, language: str, brand: 
             from .doodle import keyword_icons
             icon = keyword_icons(text, 1)[0]
         return render_cartoon_thumbnail(kind, text, icon, c.get("good_label", ""), c.get("bad_label", ""), out,
-                                        language, variant=int(c.get("variant", 0)))
+                                        language, variant=int(c.get("variant", 0)), pill=c.get("pill", ""),
+                                        highlight=c.get("highlight", ""), visual=c.get("visual", ""),
+                                        expression=c.get("expression", ""))
     size = KINDS[kind]
     w, h = size
     primary, secondary, accent = brand_colors(brand)
@@ -99,151 +102,227 @@ def render_thumbnail(kind: str, template: str, text: str, language: str, brand: 
     return out
 
 
-# ------------------------------------------------------------------------------ cartoon (doodle style)
-def _sunburst(size: tuple[int, int], c1=(247, 170, 40), c2=(250, 205, 80), rays: int = 22) -> Image.Image:
-    from PIL import ImageDraw as _D
-    import math as _m
-
-    w, h = size
-    img = Image.new("RGB", size, c2)
-    d = _D.Draw(img)
-    cx, cy, R = w / 2, h * 0.55, max(w, h) * 1.2
-    for k in range(rays):
-        a0 = 2 * _m.pi * k / rays
-        a1 = a0 + _m.pi / rays
-        d.polygon([(cx, cy), (cx + R * _m.cos(a0), cy + R * _m.sin(a0)), (cx + R * _m.cos(a1), cy + R * _m.sin(a1))],
-                  fill=c1)
-    img = img.filter(ImageFilter.GaussianBlur(2))
-    return soft_radial(img, 0.45)
+# ------------------------------------------------------------------------------ cartoon (sketch panel style)
+# The channel look: a cream paper panel with a hand-drawn sketch on the left, a slanted mustard-yellow panel
+# with big hand-lettered words on the right (key words in red), and a small dark "teaser" pill at the bottom.
+PAPER = (244, 228, 194)
+MUSTARD = (250, 190, 62)
+RED = (214, 50, 40)
+CREAM = (253, 242, 218)
+INK_DARK = (44, 30, 26)
+VISUALS = ("person", "object", "crossed", "before_after")
+EXPRESSIONS = ("tired", "shocked", "happy", "sad", "thinking", "neutral", "angry")
+_PERSON_WORDS = {"person", "man", "woman", "people", "face", "head", "user", "character", "body", "boy", "girl"}
 
 
-def soft_radial(img: Image.Image, strength: float) -> Image.Image:
-    w, h = img.size
-    mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).ellipse((-w * .15, -h * .25, w * 1.15, h * 1.25), fill=255)
-    mask = mask.filter(ImageFilter.GaussianBlur(min(w, h) // 5))
-    dark = ImageEnhance.Brightness(img).enhance(1 - strength)
-    return Image.composite(img, dark, mask)
+def _textured(size: tuple[int, int], rgb: tuple[int, int, int], seed: int, amount: float = 0.10) -> Image.Image:
+    """Flat colour with a soft paper grain."""
+    import random
+
+    random.seed(seed)
+    base = Image.new("RGB", size, rgb)
+    noise = Image.effect_noise(size, 40).filter(ImageFilter.GaussianBlur(0.8))
+    tint = Image.merge("RGB", (noise, noise, noise.point(lambda v: int(v * 0.85))))
+    return Image.blend(base, tint, amount)
 
 
-def _dark_glow(size: tuple[int, int]) -> Image.Image:
-    w, h = size
-    img = Image.new("RGB", size, (22, 20, 28))
-    for cx, col in ((0.12, (40, 150, 90)), (0.88, (190, 50, 50))):
-        layer = Image.new("RGB", size, col)
-        m = Image.new("L", size, 0)
-        ImageDraw.Draw(m).ellipse((w * cx - w * .35, h * .1, w * cx + w * .35, h * 1.3), fill=150)
-        img = Image.composite(layer, img, m.filter(ImageFilter.GaussianBlur(min(w, h) // 5)))
-    return img
+def pick_visual(icon: str, good_label: str, bad_label: str, visual: str = "") -> str:
+    if visual in VISUALS:
+        return visual
+    words = set(re.findall(r"[a-z]+", (icon or "").lower()))
+    if words & _PERSON_WORDS:
+        return "person"
+    if good_label and bad_label:
+        return "before_after"
+    return "object"
 
 
-def _glow(sprite: Image.Image, color, radius: int) -> Image.Image:
-    a = sprite.getchannel("A").filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(radius))
-    g = Image.new("RGBA", sprite.size, (*color, 0))
-    g.putalpha(a.point(lambda v: min(255, int(v * 1.6))))
-    out = Image.new("RGBA", sprite.size, (0, 0, 0, 0))
-    out.alpha_composite(g)
-    out.alpha_composite(sprite)
-    return out
+def alternate_visuals(main: str) -> list[str]:
+    """Two other illustration ideas for YouTube's Test & Compare, in the same look."""
+    order = {"person": ["object", "before_after"], "object": ["person", "crossed"],
+             "crossed": ["person", "object"], "before_after": ["object", "person"]}
+    return order.get(main, ["person", "object"])
 
 
-def _outlined_text(canvas: Image.Image, text: str, font, center_x: int, top: int, fill=(255, 255, 255),
-                   stroke=(30, 30, 40), sw: int = 10) -> int:
+def _wrap(text: str, font, max_w: int, d: ImageDraw.ImageDraw) -> list[list[str]]:
+    lines: list[list[str]] = []
+    for word in text.split():
+        if lines and d.textlength(" ".join(lines[-1] + [word]), font=font) <= max_w:
+            lines[-1].append(word)
+        else:
+            lines.append([word])
+    return lines
+
+
+def _norm(word: str) -> str:
+    return re.sub(r"[^\w]", "", word.lower())
+
+
+def _lettering(canvas: Image.Image, text: str, box: tuple[int, int, int, int], language: str, highlight: str,
+               u: float) -> int:
+    """Big hand-lettered words, left aligned in box, key words red. Returns the bottom y."""
+    from .doodle import dfont
+
+    x0, y0, x1, y1 = box
     d = ImageDraw.Draw(canvas)
-    tw = d.textlength(text, font=font)
-    x = int(center_x - tw / 2)
-    sh = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    ImageDraw.Draw(sh).text((x + sw // 2 + 4, top + sw // 2 + 6), text, font=font, fill=(0, 0, 0, 150),
-                            stroke_width=sw, stroke_fill=(0, 0, 0, 150))
-    canvas.alpha_composite(sh.filter(ImageFilter.GaussianBlur(4)))
-    d.text((x, top), text, font=font, fill=fill, stroke_width=sw, stroke_fill=stroke)
-    asc, desc = font.getmetrics()
-    return top + asc + desc
+    max_w, max_h = x1 - x0, y1 - y0
+    fs = int(150 * u)
+    while True:
+        f = dfont("title", fs, language)
+        lines = _wrap(text, f, max_w, d)
+        asc, desc = f.getmetrics()
+        lh = int((asc + desc) * 0.86)
+        widest = max(d.textlength(" ".join(ln), font=f) for ln in lines) if lines else 0
+        if (len(lines) <= 4 and lh * len(lines) <= max_h and widest <= max_w) or fs <= 40:
+            break
+        fs -= 6
+    hl = {_norm(w) for w in (highlight or "").split() if _norm(w)}
+    red_from = len(lines) - max(1, len(lines) // 2) if len(lines) > 1 else 0
+    sw = max(4, int(fs * 0.075))
+    y = y0 + max(0, (max_h - lh * len(lines)) // 3)
+    for i, ln in enumerate(lines):
+        x = x0
+        for word in ln:
+            red = (_norm(word) in hl) if hl else i >= red_from
+            fill = RED if red else CREAM
+            # chunky offset shadow, then the outlined letters
+            d.text((x + sw // 2 + 2, y + sw // 2 + 3), word, font=f, fill=INK_DARK, stroke_width=sw, stroke_fill=INK_DARK)
+            d.text((x, y), word, font=f, fill=fill, stroke_width=sw, stroke_fill=INK_DARK)
+            x += int(d.textlength(word + " ", font=f))
+        y += lh
+    return y
 
 
-def _pill_badge(text: str, font, fill) -> Image.Image:
-    probe = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
-    tw = int(probe.textlength(text, font=font))
-    asc, desc = font.getmetrics()
-    ph = asc + desc + 24
-    w, h = tw + ph, ph
-    img = Image.new("RGBA", (w + 16, h + 16), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((8, 12, w + 8, h + 12), radius=h // 2, fill=(0, 0, 0, 110))
-    d.rounded_rectangle((4, 4, w + 4, h + 4), radius=h // 2, fill=(*fill, 255), outline=(30, 30, 40, 255), width=6)
-    d.text((4 + ph // 2, 4 + 10), text, font=font, fill=(255, 255, 255), stroke_width=3, stroke_fill=(30, 30, 40))
-    return img
+def _pill(canvas: Image.Image, text: str, right: int, bottom: int, language: str, u: float) -> None:
+    from .doodle import dfont
+
+    if not text:
+        return
+    f = dfont("body", int(46 * u), language)
+    d = ImageDraw.Draw(canvas)
+    tw = int(d.textlength(text, font=f))
+    asc, desc = f.getmetrics()
+    ph = asc + desc + int(18 * u)
+    x0, y0 = right - tw - ph, bottom - ph
+    d.rounded_rectangle((x0, y0, right, bottom), radius=ph // 2, fill=(38, 32, 30))
+    d.text((x0 + ph // 2, y0 + int(9 * u)), text, font=f, fill=(252, 226, 150))
 
 
-def render_cartoon_thumbnail(kind: str, text: str, icon: str, good_label: str, bad_label: str, out: Path,
-                             language: str = "en", variant: int = 0) -> Path:
-    """Cartoon thumbnail: bold outlined title, a big doodle, good-vs-bad labels and two characters."""
+def _red_x(tile: Image.Image) -> Image.Image:
+    t = tile.copy()
+    d = ImageDraw.Draw(t)
+    s, wdt = t.width, max(8, t.width // 26)
+    col = (*RED, 225)
+    d.line([(s * .06, s * .08), (s * .94, s * .92)], fill=col, width=wdt)
+    d.line([(s * .94, s * .08), (s * .06, s * .92)], fill=col, width=wdt)
+    return t
+
+
+def _bold_colour(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+    px = Image.new("RGB", (1, 1), tuple(rgb))
+    px = ImageEnhance.Brightness(ImageEnhance.Color(px).enhance(2.2)).enhance(0.9)
+    return px.getpixel((0, 0))
+
+
+def _filled_icon(name: str, size: int, seed: int) -> Image.Image:
+    """Icon line art with a bold flat colour inside every closed area (like a marker sketch)."""
+    from . import doodle_art as art
+
+    shape = art.icon_shape(name)
+    lines, _ = art.render_shape(shape, size, stroke_px=max(6, size / 45), seed=seed, fill_alpha=0)
+    ink = lines.getchannel("A").point(lambda v: 255 if v > 90 else 0)
+    for closing in (1, 5, 11):  # close tiny gaps in the outline before flood filling the outside
+        wall = ink.filter(ImageFilter.MaxFilter(closing)) if closing > 1 else ink.copy()
+        probe = wall.copy()
+        ImageDraw.floodfill(probe, (0, 0), 128)
+        inside = probe.point(lambda v: 255 if v == 0 else 0)
+        if closing > 1:
+            inside = inside.filter(ImageFilter.MaxFilter(closing))
+        if sum(inside.histogram()[255:]) > size * size * 0.04:
+            break
+    col = _bold_colour(shape.silhouette or (242, 139, 130))
+    layer = Image.new("RGBA", lines.size, (*col, 0))
+    layer.putalpha(inside)
+    layer.alpha_composite(lines)
+    return layer
+
+
+def _person(expr: str, size: int, seed: int) -> Image.Image:
+    from . import doodle_art as art
+
+    spr, _ = art.render_shape(art.character_shape(expr), size, stroke_px=max(4, size / 75), seed=seed)
+    return spr
+
+
+def _illustrate(canvas: Image.Image, area: tuple[int, int, int, int], visual: str, icon: str, expression: str,
+                language: str, u: float, seed: int) -> None:
+    """Draw the sketch into area (x0, y0, x1, y1) of the paper panel."""
     from . import doodle_art as art
     from .doodle import dfont
 
+    x0, y0, x1, y1 = area
+    aw, ah = x1 - x0, y1 - y0
+    d = ImageDraw.Draw(canvas)
+    if visual == "person":
+        expr = expression if expression in EXPRESSIONS else "shocked"
+        sz = int(min(aw * 1.05, ah * 1.0))
+        spr = _person(expr, sz, seed)
+        px = x0 + (aw - sz) // 2
+        canvas.alpha_composite(spr, (px, y1 - sz + int(sz * 0.02)))
+        if expr == "tired":
+            zf = dfont("title", int(46 * u), "en")
+            d.text((px + int(sz * 0.80), y0 + int(ah * 0.16)), "zzz", font=zf, fill=(120, 110, 100))
+        return
+    if visual == "before_after":
+        small, big = int(min(aw * 0.62, ah * 0.70)), int(min(aw * 0.80, ah * 0.92))
+        canvas.alpha_composite(_person("tired", small, seed), (x0 - int(small * 0.08), y1 - small))
+        canvas.alpha_composite(_person("happy", big, seed + 1), (x1 - big + int(big * 0.04), y1 - big))
+        lf = dfont("title", int(44 * u), language)
+        d.text((x0 + int(16 * u), y1 - small - int(50 * u)), "BEFORE", font=lf, fill=(120, 104, 90))
+        ax, ay = x1 - big + int(big * 0.30), y1 - big - int(30 * u)
+        d.line([(ax - int(80 * u), ay + int(40 * u)), (ax, ay + int(14 * u))], fill=(226, 110, 50), width=max(4, int(6 * u)))
+        d.polygon([(ax + int(8 * u), ay + int(10 * u)), (ax - int(14 * u), ay + int(4 * u)), (ax - int(6 * u), ay + int(28 * u))],
+                  fill=(226, 110, 50))
+        d.text((ax + int(16 * u), ay - int(14 * u)), "AFTER", font=lf, fill=(40, 140, 70))
+        return
+    name = art.find_icon(icon or "bulb")
+    sz = int(min(aw * 0.92, ah * 0.92))
+    tile = _filled_icon(name, sz, seed)
+    if visual == "crossed":
+        tile = _red_x(tile)
+    canvas.alpha_composite(tile, (x0 + (aw - sz) // 2, y0 + (ah - sz) // 2))
+
+
+def render_cartoon_thumbnail(kind: str, text: str, icon: str, good_label: str, bad_label: str, out: Path,
+                             language: str = "en", variant: int = 0, pill: str = "", highlight: str = "",
+                             visual: str = "", expression: str = "") -> Path:
+    """Sketch-panel thumbnail: paper sketch on one side, yellow panel with big hand lettering, teaser pill."""
     size = KINDS[kind]
     w, h = size
     u = min(w, h) / 720
-    bg = (_sunburst(size) if variant % 2 == 0 else _dark_glow(size)).convert("RGBA")
-    canvas = bg.copy()
-    text = (text or "").upper().strip()[:40]
-    vertical = h > w
-    # title (shrink to fit width)
-    fs = int((112 if not vertical else 120) * u)
-    while fs > 40:
-        f = dfont("title", fs, language)
-        if ImageDraw.Draw(canvas).textlength(text, font=f) <= w * 0.9:
-            break
-        fs -= 6
-    y_text = int(h * (0.02 if not vertical else 0.05))
-    bottom = _outlined_text(canvas, text, dfont("title", fs, language), w // 2, y_text, sw=max(6, int(10 * u)))
-    comparison = bool(good_label and bad_label)
-    name = art.find_icon(icon or "bulb")
-    isz = int(min(w * (0.50 if not vertical else 0.80), (h - bottom) * (0.80 if not vertical else 0.45)))
-    tile, _ = art.render_shape(art.icon_shape(name), isz, stroke_px=max(6, isz / 40), seed=3)
-    if comparison:  # healthy colour on the left half, grey and cracked on the right half
-        grey = ImageOps.grayscale(tile.convert("RGB")).convert("RGBA")
-        grey.putalpha(tile.getchannel("A"))
-        grey = ImageEnhance.Brightness(grey).enhance(0.8)
-        half = tile.copy()
-        half.paste(grey.crop((isz // 2, 0, isz, isz)), (isz // 2, 0))
-        d = ImageDraw.Draw(half)
-        crack = [(isz * .56, isz * .12), (isz * .66, isz * .32), (isz * .56, isz * .52), (isz * .68, isz * .72),
-                 (isz * .62, isz * .9)]
-        d.line(crack, fill=(20, 20, 24, 255), width=max(4, isz // 60), joint="curve")
-        d.line([(isz // 2, isz * .06), (isz // 2, isz * .94)], fill=(255, 255, 255, 120), width=2)
-        tile = half
-    tile = _glow(tile, (255, 255, 255), int(18 * u))
-    ix = (w - tile.width) // 2
-    iy = bottom + int(((h - bottom) * (0.78 if not vertical else 0.55) - tile.height) / 2)
-    canvas.alpha_composite(tile, (ix, max(bottom, iy)))
-    for sx, sy in ((ix - 20 * u, iy + 30 * u), (ix + 40 * u, iy - 10 * u), (ix - 40 * u, iy + tile.height * .5)):
-        ImageDraw.Draw(canvas).regular_polygon((sx, sy, 12 * u), 4, rotation=45, fill=(255, 236, 120))
-    # labels
-    pf = dfont("title", int(52 * u), language)
-    py = min(h - int(110 * u), max(bottom, iy) + tile.height - int(20 * u))
-    if comparison:
-        g, b = _pill_badge(good_label.upper(), pf, (40, 168, 90)), _pill_badge(bad_label.upper(), pf, (216, 44, 40))
-        gap = int(30 * u)
-        canvas.alpha_composite(g, (w // 2 - gap // 2 - g.width, py))
-        canvas.alpha_composite(b, (w // 2 + gap // 2, py))
-    elif bad_label or good_label:
-        p = _pill_badge((bad_label or good_label).upper(), pf, (216, 44, 40) if bad_label else (40, 168, 90))
-        canvas.alpha_composite(p, ((w - p.width) // 2, py))
-    # characters at the bottom corners
-    csz = int(min(w * (0.34 if not vertical else 0.5), h * (0.62 if not vertical else 0.32)))
-    chars = [("happy", (60, 200, 110), 0), ("tired", (235, 70, 60), 1)] if comparison else [("shocked", (235, 70, 60), 1)]
-    for expr, glow, side in chars:
-        spr, _ = art.render_shape(art.character_shape(expr), csz, stroke_px=max(4, csz / 70), seed=side)
-        spr = _glow(spr, glow, int(16 * u))
-        x = int(-csz * 0.06) if side == 0 else int(w - csz * 0.94)
-        canvas.alpha_composite(spr, (x, h - spr.height + int(csz * 0.02)))
-        if expr == "tired":
-            zf = dfont("title", int(58 * u), "en")
-            for k, zz in enumerate("zZZ"):
-                zx, zy = x + int(csz * (0.1 + 0.13 * k)), h - csz - int(20 * u) - int(k * 36 * u)
-                ImageDraw.Draw(canvas).text((zx, zy), zz, font=zf, fill=(120, 190, 255), stroke_width=max(3, int(5 * u)),
-                                            stroke_fill=(25, 40, 80))
+    vertical = h > w * 1.2
+    canvas = _textured(size, PAPER, variant).convert("RGBA")
+    panel = _textured(size, MUSTARD, variant + 7, 0.07).convert("RGBA")
+    mask = Image.new("L", size, 0)
+    md = ImageDraw.Draw(mask)
+    if vertical:  # sketch on top, lettering below
+        top_l, top_r = int(h * 0.53), int(h * 0.49)
+        md.polygon([(0, top_l), (w, top_r), (w, h), (0, h)], fill=255)
+        art_box = (int(w * 0.06), int(h * 0.04), int(w * 0.94), int(h * 0.48))
+        text_box = (int(w * 0.07), int(h * 0.55), int(w * 0.93), int(h * 0.88))
+        pill_pos = (int(w * 0.93), int(h * 0.95))
+    else:
+        split = 0.55 if w > h else 0.50
+        md.polygon([(int(w * split), 0), (w, 0), (w, h), (int(w * (split - 0.06)), h)], fill=255)
+        art_box = (int(w * 0.02), int(h * 0.05), int(w * (split - 0.07)), h)
+        text_box = (int(w * (split + 0.005)) + int(10 * u), int(h * 0.05), w - int(28 * u), int(h * 0.80))
+        pill_pos = (w - int(70 * u), h - int(30 * u))
+    canvas = Image.composite(panel, canvas, mask)
+    text = re.sub(r"\s+", " ", (text or "").upper()).strip()[:48] or "WATCH THIS"
+    vis = pick_visual(icon, good_label, bad_label, visual)
+    _illustrate(canvas, art_box, vis, icon, expression, language, u, seed=variant)
+    _lettering(canvas, text, text_box, language, (highlight or "").upper(), u)
+    _pill(canvas, (pill or "").strip()[:28], pill_pos[0], pill_pos[1], language, u)
     out.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(out, "JPEG", quality=90, optimize=True)
     return out

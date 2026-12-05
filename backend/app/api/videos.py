@@ -304,6 +304,29 @@ def edit_thumbnail(video_id: uuid.UUID, body: ThumbIn, ctx: Ctx = Depends(editor
     return row(t)
 
 
+class VariantIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/videos/{video_id}/thumbnails/use-variant")
+def use_thumbnail_variant(video_id: uuid.UUID, body: VariantIn, ctx: Ctx = Depends(editor)):
+    """Swap the main YouTube thumbnail with one of the generated variants (the old main becomes a variant)."""
+    v = _video(ctx, video_id)
+    meta = dict(v.meta or {})
+    variants = [dict(x) for x in meta.get("thumbnail_variants") or []]  # new objects so the JSON change is saved
+    var = next((x for x in variants if x.get("name") == body.name), None)
+    if not var or not path_belongs_to_org(var["file_path"], ctx.org_id):
+        raise HTTPException(404, "Variant not found")
+    main = ctx.db.scalar(select(Thumbnail).where(Thumbnail.video_id == v.id, Thumbnail.kind == "youtube"))
+    if not main:
+        raise HTTPException(404, "This video has no YouTube thumbnail")
+    var["file_path"], main.file_path = main.file_path, var["file_path"]
+    meta["thumbnail_variants"] = variants
+    v.meta = meta
+    audit(ctx.db, ctx.org_id, "thumbnail.variant", user_id=ctx.user_id, entity="video", entity_id=v.id)
+    return _video_out(ctx, v, full=True)
+
+
 # ------------------------------------------------------------------------- files
 @router.get("/files/{path:path}")
 def get_file(path: str, ctx: Ctx = Depends(get_ctx)):

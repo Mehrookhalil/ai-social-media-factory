@@ -15,6 +15,7 @@ from ..db.models import Caption, Channel, ChannelSettings, ContentTopic, Organiz
 from ..providers.llm.base import LLMError, LLMResult
 from . import content_checks as cc
 from . import doodle_script
+from . import metadata_rich as mr
 from .common import record_usage
 from .providers import get_llm
 
@@ -321,62 +322,59 @@ def _hashtag(t: str) -> str:
 
 def build_metadata(s: Session, org: Organization, channel: Channel, cs: ChannelSettings, script: Script,
                    video: Video) -> dict[str, dict]:
-    """Returns {platform: {...}} and stores Caption rows. Falls back to script-derived text if the LLM fails."""
+    """Returns {platform: {...}} and stores Caption rows. Creator-style YouTube/Facebook metadata: 3 title
+    ideas, hook, "you'll learn" checklist, chapters from the real render timings, engagement lines, real
+    sources only, disclaimer, hashtags and US search tags. Falls back to script-derived text if the LLM fails."""
+    recent = s.scalars(select(Video.title).where(Video.channel_id == channel.id, Video.id != video.id)
+                       .order_by(Video.created_at.desc()).limit(15)).all()
     data: dict = {}
     try:
-        prompt = f"""Video title idea: {script.title}
-Language: {LANG_NAMES.get(script.language, script.language)}
-Niche: {channel.niche}; audience: {channel.target_audience or 'general'}
-Script: {script.full_text[:3000]}
-JSON: {{"youtube":{{"title":"<=90 chars","description":"2-4 short paragraphs","tags":["..."]}},
-"tiktok":{{"caption":"<=150 chars, punchy"}}, "instagram":{{"caption":"<=300 chars"}},
-"facebook":{{"title":"...","description":"<=400 chars"}}, "hashtags":["8 relevant"], "keywords":["8 seo keywords"],
-"category":"one of: Education, Entertainment, People & Blogs, Science & Technology, News & Politics, Howto & Style"}}"""
-        data = _llm_call(s, org, cs, META_SYSTEM, prompt, "metadata").data
+        data = _llm_call(s, org, cs, mr.SYSTEM,
+                         mr.prompt(script.title, channel.name, channel.niche, channel.target_audience,
+                                   LANG_NAMES.get(script.language, script.language), script.full_text,
+                                   script.scenes or [], [t for t in recent if t]),
+                         "metadata", schema=mr.SCHEMA).data or {}
     except ContentError:
         data = {}
 
-    hashtags = [h for h in (_hashtag(x) for x in (data.get("hashtags") or [])) if h]
-    hashtags += [h for h in (_hashtag(x) for x in cs.default_hashtags) if h and h not in hashtags]
-    if not hashtags:
-        hashtags = [_hashtag(w) for w in cc.tokens(channel.niche + " " + script.title)[:5]]
-    keywords = [str(k)[:40] for k in (data.get("keywords") or cc.tokens(script.title)[:8])]
     disclaimer = cs.disclaimer or (cc.DEFAULT_FINANCE_DISCLAIMER if (script.checks or {}).get("needs_disclaimer") else "")
+    if not disclaimer and (script.meta or {}).get("style") == "doodle":
+        n = (channel.niche or "").lower()
+        if any(w in n for w in ("health", "body", "medical", "fitness", "nutrition", "sleep", "diet")):
+            disclaimer = ("This video is for educational purposes only and is not medical advice. "
+                          "Talk to a doctor about your own health.")
     credits = _credits(video.attributions or [])
-    sources = "\n".join(f"Source: {x.get('title')} {x.get('url')}" for x in (script.sources or [])[:5])
-
-    yt = data.get("youtube") or {}
-    yt_title = (_clean(yt.get("title")) or script.title)[: LIMITS["youtube_title"]]
-    yt_desc_parts = [_clean(yt.get("description")) or script.hook, sources, disclaimer, credits, " ".join(hashtags[:8])]
-    tags, total = [], 0
-    for t in (yt.get("tags") or keywords):
-        t = str(t).strip()[:60]
-        if t and total + len(t) + 1 <= LIMITS["yt_tags_chars"]:
-            tags.append(t)
-            total += len(t) + 1
-    tt = _clean((data.get("tiktok") or {}).get("caption")) or script.hook
-    ig = _clean((data.get("instagram") or {}).get("caption")) or script.hook
-    fb = data.get("facebook") or {}
+    chapter_list = mr.chapters((video.meta or {}).get("chapters") or [], float(video.duration_sec or 0) or None)
+    m = mr.assemble(data, title_fallback=script.title, hook_fallback=script.hook, channel_name=channel.name,
+                    chapter_list=chapter_list, sources=script.sources or [], disclaimer=disclaimer,
+                    default_hashtags=cs.default_hashtags, cta="")
+    if credits:
+        m["youtube_description"] = (m["youtube_description"] + "\n\n" + credits)[: LIMITS["youtube_desc"]]
+    keywords = m["tags"][:8] or [str(k)[:40] for k in cc.tokens(script.title)[:8]]
+    hashtags = m["hashtags"]
+    tt = m["tiktok"] or script.hook
+    ig = _clean(data.get("facebook_caption")) or script.hook
     out = {
-        "youtube": {"title": yt_title, "description": "\n\n".join(p for p in yt_desc_parts if p)[: LIMITS["youtube_desc"]],
-                    "hashtags": hashtags[:8], "tags": tags, "keywords": keywords,
-                    "category": _clean(data.get("category")) or "Education"},
+        "youtube": {"title": m["titles"][0][: LIMITS["youtube_title"]], "description": m["youtube_description"],
+                    "hashtags": hashtags[:8], "tags": m["tags"] or keywords, "keywords": keywords,
+                    "category": m["category"] or "Education"},
         "tiktok": {"title": "", "description": _join(tt, disclaimer, " ".join(hashtags[:6]))[: LIMITS["caption"]],
                    "hashtags": hashtags[:6], "tags": [], "keywords": keywords, "category": None},
         "instagram": {"title": "", "description": _join(ig, disclaimer, credits, " ".join(hashtags[: LIMITS["ig_hashtags"]]))[: LIMITS["caption"]],
                       "hashtags": hashtags[: LIMITS["ig_hashtags"]], "tags": [], "keywords": keywords, "category": None},
-        "facebook": {"title": (_clean(fb.get("title")) or script.title)[:250],
-                     "description": _join(_clean(fb.get("description")) or script.hook, disclaimer, credits,
-                                          " ".join(hashtags[:5]))[:5000],
-                     "hashtags": hashtags[:5], "tags": [], "keywords": keywords, "category": None},
+        "facebook": {"title": m["titles"][0][:250], "description": m["facebook_description"],
+                     "hashtags": m["fb_hashtags"], "tags": [], "keywords": keywords, "category": None},
     }
-    for platform, m in out.items():
+    meta = dict(video.meta or {})
+    meta["title_ideas"] = m["titles"]
+    video.meta = meta
+    for platform, md in out.items():
         row = s.scalar(select(Caption).where(Caption.video_id == video.id, Caption.platform == platform))
         if not row:
             row = Caption(org_id=org.id, video_id=video.id, platform=platform)
             s.add(row)
-        row.title, row.description, row.hashtags = m["title"], m["description"], m["hashtags"]
-        row.tags, row.keywords, row.category, row.language = m["tags"], m["keywords"], m["category"], script.language
+        row.title, row.description, row.hashtags = md["title"], md["description"], md["hashtags"]
+        row.tags, row.keywords, row.category, row.language = md["tags"], md["keywords"], md["category"], script.language
     s.flush()
     return out
 

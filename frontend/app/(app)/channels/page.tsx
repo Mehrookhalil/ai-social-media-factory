@@ -224,7 +224,7 @@ function SettingsModal({ channel, onClose }: { channel: Channel; onClose: () => 
         </Field>
         <Field label="Thumbnail template">
           <select className="input" value={s.thumbnail_template} onChange={(e) => setS({ ...s, thumbnail_template: e.target.value })}>
-            {["cartoon", "bold", "split", "minimal", "headline"].map((t) => <option key={t}>{t}</option>)}
+            {["cartoon", "bold", "split", "minimal", "headline"].map((t) => <option key={t} value={t}>{t === "cartoon" ? "cartoon (paper sketch + yellow text panel)" : t}</option>)}
           </select>
         </Field>
         <div className="md:col-span-2">
