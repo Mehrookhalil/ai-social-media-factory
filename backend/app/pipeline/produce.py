@@ -20,7 +20,7 @@ from ..services.visuals import DBVisualSource
 from .media import MediaError
 from .quality import check_video
 from .render import RenderSpec, render_video
-from .thumbnails import KINDS, extract_frame, render_cartoon_thumbnail, render_thumbnail
+from .thumbnails import KINDS, alternate_visuals, extract_frame, pick_visual, render_cartoon_thumbnail, render_thumbnail
 
 
 class ProductionHeld(Exception):
@@ -50,6 +50,32 @@ def _first_icon(scenes: list[dict]) -> str:
             if not str(ic).startswith("character"):
                 return str(ic)
     return (scenes[0].get("visual_query") if scenes else "") or "bulb"
+
+
+def _thumb_args(sc: Script) -> dict:
+    th = dict((sc.meta or {}).get("thumbnail") or {})
+    return {"text": th.get("text") or sc.title[:40], "icon": th.get("icon") or _first_icon(sc.scenes),
+            "good_label": th.get("good_label", ""), "bad_label": th.get("bad_label", ""),
+            "pill": th.get("pill", ""), "highlight": th.get("highlight", ""), "visual": th.get("visual", ""),
+            "expression": th.get("expression", "")}
+
+
+def _thumbnail_variants(thumb_dir, sc: Script, language: str, seed: int) -> list[dict]:
+    """Two extra YouTube thumbnails in the same look with a different drawing, for YouTube's "Test & Compare"."""
+    a = _thumb_args(sc)
+    main = pick_visual(a["icon"], a["good_label"], a["bad_label"], a["visual"])
+    out = []
+    for k, vis in enumerate(alternate_visuals(main), start=1):
+        name = f"alt-{k}"
+        path = thumb_dir / f"youtube-{name}.jpg"
+        try:
+            render_cartoon_thumbnail("youtube", a["text"], a["icon"], a["good_label"], a["bad_label"], path, language,
+                                     variant=seed + k, pill=a["pill"], highlight=a["highlight"], visual=vis,
+                                     expression=a["expression"])
+            out.append({"name": name, "file_path": rel(path), "visual": vis})
+        except Exception:  # noqa: BLE001 - a variant is optional
+            continue
+    return out
 
 
 def create_video_row(org_id, channel_id, production_date: dt.date | None, slot_index: int | None,
@@ -176,11 +202,11 @@ def render_and_package(video_id) -> None:
                 template = cs.thumbnail_template
                 if ch.video_style == "doodle" or template == "cartoon":
                     template = "cartoon"
-                    th = (sc.meta or {}).get("thumbnail") or {}
-                    text = th.get("text") or sc.title[:30]
-                    render_cartoon_thumbnail(kind, text, th.get("icon") or _first_icon(sc.scenes),
-                                             th.get("good_label", ""), th.get("bad_label", ""), path, ch.language,
-                                             variant=seed)
+                    a = _thumb_args(sc)
+                    text = a["text"]
+                    render_cartoon_thumbnail(kind, text, a["icon"], a["good_label"], a["bad_label"], path, ch.language,
+                                             variant=seed, pill=a["pill"], highlight=a["highlight"],
+                                             visual=a["visual"], expression=a["expression"])
                 else:
                     render_thumbnail(kind, template, text, ch.language, {**ch.brand, "name": ch.name}, path,
                                      background=bg_keep, subtext=ch.name,
@@ -191,6 +217,11 @@ def render_and_package(video_id) -> None:
                 s.add(Thumbnail(org_id=org_id, video_id=video_id, kind=kind, template=template,
                                 params={"text": text, "background": rel(bg_keep) if bg_keep else None},
                                 file_path=rel(path), width=w, height=h))
+            meta = dict(v.meta or {})
+            meta["chapters"] = result.chapters
+            if template == "cartoon":
+                meta["thumbnail_variants"] = _thumbnail_variants(thumb_dir, sc, ch.language, seed)
+            v.meta = meta
             v.file_path, v.subtitle_path = rel(out), rel(result.srt_path)
             v.duration_sec = Decimal(str(round(result.duration, 2)))
             v.render_seconds = Decimal(str(round(result.render_seconds, 2)))

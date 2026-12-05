@@ -30,7 +30,10 @@ OUTLINE_SCHEMA = {
         "takeaway": {"type": "string"},
         "thumbnail": {"type": "object", "properties": {
             "text": {"type": "string"}, "icon": {"type": "string"}, "good_label": {"type": "string"},
-            "bad_label": {"type": "string"}}, "required": ["text", "icon", "good_label", "bad_label"]},
+            "bad_label": {"type": "string"}, "highlight": {"type": "string"}, "pill": {"type": "string"},
+            "visual": {"type": "string", "enum": ["person", "object", "crossed", "before_after"]},
+            "expression": {"type": "string", "enum": ["tired", "shocked", "happy", "sad", "thinking", "neutral"]}},
+            "required": ["text", "icon", "good_label", "bad_label", "highlight", "pill", "visual", "expression"]},
     },
     "required": ["title", "hook", "sections", "recap", "takeaway", "thumbnail"],
 }
@@ -101,9 +104,12 @@ Every word must be about THIS topic. The formats below are shapes, not words to 
   what happens step by step, to what the viewer can do.
 - recap: {min(4, n)} very short "Thing: effect" lines summarising the sections.
 - takeaway: the one action to remember, 2-5 words.
-- thumbnail: text (2-4 words in capitals, may end with "..." to tease), icon (the main doodle noun),
-  good_label and bad_label (1-2 words each, a good-vs-bad comparison from this topic; empty strings if
-  no comparison fits)."""
+- thumbnail: text (3-7 words in capitals, the curiosity hook, e.g. a question or "I STOPPED X FOR 30 DAYS"),
+  highlight (the 1-2 key words of text to paint red), pill (2-4 lowercase teaser words for a small badge,
+  e.g. "6 hidden reasons" or "THIS happens"), icon (the main doodle noun), visual ("person" for a face
+  showing a feeling, "object" for one thing, "crossed" for something to stop or avoid with a red X,
+  "before_after" for a change over time), expression (the person's face), good_label and bad_label
+  (1-2 words each, a good-vs-bad comparison from this topic; empty strings if no comparison fits)."""
     res = call(OUTLINE_SYSTEM, outline_prompt, OUTLINE_SCHEMA, "script_outline")
     o = res.data if isinstance(res.data, dict) else {}
     secs = [s for s in (o.get("sections") or []) if isinstance(s, dict) and _c(s.get("title"))][:20]
@@ -199,6 +205,8 @@ a concrete everyday example. Main icon idea: {_c(sec.get('icon')) or 'any'}."""
     meta = {"style": "doodle", "thumbnail": {
         "text": _c(th.get("text"))[:40] or title[:30].upper(),
         "icon": _c(th.get("icon")) or (secs[0].get("icon") if secs else "bulb"),
-        "good_label": _c(th.get("good_label"))[:14], "bad_label": _c(th.get("bad_label"))[:14]}}
+        "good_label": _c(th.get("good_label"))[:14], "bad_label": _c(th.get("bad_label"))[:14],
+        "highlight": _c(th.get("highlight"))[:30], "pill": _c(th.get("pill"))[:28],
+        "visual": _c(th.get("visual")), "expression": _c(th.get("expression"))}}
     return {"title": title, "hook": " ".join(hook_says), "cta": cta_text, "scenes": scenes, "meta": meta,
             "provider": res.provider, "model": res.model}

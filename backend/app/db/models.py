@@ -230,6 +230,7 @@ class Video(Base):
     hold_reasons: Mapped[list[str]] = _text_array()
     attributions: Mapped[list] = _jsonb("[]")
     voice: Mapped[dict] = _jsonb()          # {engine, voice_id, requested, fallback_reason}
+    meta: Mapped[dict] = _jsonb()           # chapters, title ideas, thumbnail variants
     error: Mapped[str | None] = mapped_column(Text)
     production_date: Mapped[dt.date | None] = mapped_column(Date)
     slot_index: Mapped[int | None] = mapped_column(Integer)
