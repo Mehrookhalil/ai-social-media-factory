@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Connecting TikTok</title>
+<style>body{font:17px/1.6 system-ui,sans-serif;background:#f7f0de;color:#201e20;text-align:center;padding:60px 20px}a{display:inline-block;background:#201e20;color:#fff;padding:12px 22px;border-radius:999px;text-decoration:none}</style></head><body>
+<h1>Finishing your TikTok connection…</h1>
+<p id="msg">Taking you back to your studio.</p>
+<p><a id="go" href="#">Continue</a></p>
+<script>
+// TikTok only accepts https redirect addresses. Host this page on any free https static host (e.g. GitHub
+// Pages), register its address as the TikTok redirect URI and as TIKTOK_REDIRECT_URI in .env. It passes
+// TikTok's one-time code and state to the factory running on this computer and stores nothing.
+var LOCAL_CALLBACK = "http://localhost:8000/api/oauth/tiktok/callback";
+var target = LOCAL_CALLBACK + window.location.search;
+document.getElementById("go").href = target;
+if (window.location.search.indexOf("state=") !== -1) { window.location.replace(target); }
+else { document.getElementById("msg").textContent = "This page is used while connecting a TikTok account."; }
+</script>
+</body></html>
