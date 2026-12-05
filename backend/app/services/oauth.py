@@ -39,7 +39,11 @@ class OAuthError(RuntimeError):
 
 
 def redirect_uri(platform: str) -> str:
-    return f"{get_settings().public_api_url.rstrip('/')}/api/oauth/{platform}/callback"
+    env = get_settings()
+    if platform == "tiktok" and env.tiktok_redirect_uri.strip():
+        # TikTok only accepts https redirects; a static bridge page forwards the code to this backend.
+        return env.tiktok_redirect_uri.strip()
+    return f"{env.public_api_url.rstrip('/')}/api/oauth/{platform}/callback"
 
 
 def app_credentials(s: Session, org_id, platform: str) -> tuple[str, str]:

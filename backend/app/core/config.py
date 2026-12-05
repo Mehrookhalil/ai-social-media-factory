@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     meta_instagram_scopes: str = ""
     tiktok_client_key: str = ""
     tiktok_client_secret: str = ""
+    # Optional fixed https redirect for TikTok (it rejects http://localhost). Point it at a free static
+    # "bridge" page (e.g. GitHub Pages) that forwards ?code=&state= to PUBLIC_API_URL/api/oauth/tiktok/callback.
+    tiktok_redirect_uri: str = ""
 
     @property
     def voices_dir(self) -> Path:

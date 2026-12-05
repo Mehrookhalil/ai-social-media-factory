@@ -29,7 +29,7 @@ const GUIDE: Record<string, { title: string; idLabel: string; secretLabel: strin
     title: "TikTok", idLabel: "Client key", secretLabel: "Client secret",
     steps: ["Create an app at developers.tiktok.com, add Login Kit and Content Posting API with Direct Post enabled.",
       "Scopes: user.info.basic, user.info.stats, video.publish, video.upload, video.list.",
-      "TikTok requires an HTTPS redirect URI. For a local install use a free tunnel (e.g. Cloudflare Tunnel) and set PUBLIC_API_URL to it.",
+      "TikTok requires an HTTPS redirect URI. Free option: host the bridge page from docs/tiktok-bridge on GitHub Pages and set TIKTOK_REDIRECT_URI in .env to its address (or use a tunnel and set PUBLIC_API_URL).",
       "Until your app passes TikTok's audit, every post is private (SELF_ONLY) and limited to a few creators. Apply for the audit in the developer portal (free).",
       "Each post needs your privacy choice and consent; the queue shows a Confirm dialog for that."],
     links: [["TikTok for Developers", "https://developers.tiktok.com/apps/"], ["Content Posting API", "https://developers.tiktok.com/doc/content-posting-api-get-started"]],

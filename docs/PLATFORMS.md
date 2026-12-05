@@ -68,11 +68,16 @@ published posts per 24 h; Reels up to 15 minutes. The factory checks eligibility
 1. https://developers.tiktok.com → *Manage apps* → create an app. Add **Login Kit** and
    **Content Posting API** and turn on **Direct Post**.
 2. Scopes: `user.info.basic`, `user.info.stats`, `video.publish`, `video.upload`, `video.list`.
-3. TikTok does not accept `http://localhost` redirect URIs. Use a free tunnel such as
-   [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
-   (`cloudflared tunnel --url http://localhost:8000`), set `PUBLIC_API_URL` in `.env` to the https URL,
-   restart, and register `https://<tunnel>/api/oauth/tiktok/callback`. A quick tunnel URL changes on every
-   start; a named tunnel on your own domain keeps it fixed.
+3. TikTok does not accept `http://localhost` redirect URIs. Two free options:
+   - **Bridge page (no tunnel, fixed address).** Host `docs/tiktok-bridge/callback/index.html` on any free
+     https static host (for example GitHub Pages at `https://<you>.github.io/<repo>/tiktok/callback/`), register
+     that address as the redirect URI in TikTok, and set `TIKTOK_REDIRECT_URI` in `.env` to exactly the same
+     address. After you approve on TikTok, the page forwards `code` and `state` to
+     `http://localhost:8000/api/oauth/tiktok/callback` in your own browser. Edit `LOCAL_CALLBACK` in the page if
+     your backend is not on `localhost:8000`.
+   - **Tunnel.** [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
+     (`cloudflared tunnel --url http://localhost:8000`), set `PUBLIC_API_URL` to the https URL, restart, and
+     register `https://<tunnel>/api/oauth/tiktok/callback`. A quick tunnel URL changes on every start.
 4. Submit the app for review in the portal, then Connect TikTok in Social Accounts.
 
 **Audit.** Until TikTok audits your app for Direct Post, **all posts are private (SELF_ONLY)** and only a
