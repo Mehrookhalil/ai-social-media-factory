@@ -51,8 +51,8 @@ Style: curious hook, then clear sections that each explain ONE thing in plain wo
 single practical takeaway. Speak to the viewer as "you". No jargon without explaining it.
 NEVER invent statistics, study results, prices or quotes. Only use numbers that appear in the given
 sources or that are widely accepted public guidance; otherwise describe things without numbers.
-Icons are ONE simple English noun that can be drawn as a doodle (brain, heart, moon, clock, shield,
-virus, pizza, cash, chart, house, phone, coffee, steering wheel ...). Output JSON only."""
+Icons are ONE simple English noun that can be drawn as a doodle (any everyday object, body part, food,
+animal, tool, money item or symbol). Output JSON only."""
 
 SECTION_SYSTEM = """You write the narration for ONE scene of a whiteboard explainer video.
 Each line is one short spoken sentence (6 to 16 words) in a warm, simple, conversational voice.
@@ -67,16 +67,23 @@ def _c(x) -> str:
     return re.sub(r"\s+", " ", str(x or "")).strip()
 
 
+WORDS_PER_SEC = 2.5
+
+
 def section_count(seconds: int) -> int:
-    # The reference style spends ~15 s per section, plus hook, recap and end card (~25 s).
-    return max(2, min(12, round((seconds - 25) / 15)))
+    # ~15-20 s per section, plus hook, recap and end card (~25 s).
+    return max(2, min(20, round((seconds - 25) / 18)))
+
+
+def _words(lines: list[dict]) -> int:
+    return sum(len(ln["say"].split()) for ln in lines)
 
 
 def generate(call: Callable[[str, str, dict, str], LLMResult], channel: Channel, cs: ChannelSettings,
              topic: ContentTopic, language_name: str, sources_txt: str, seconds: int) -> dict:
     """Returns {"title", "hook", "cta", "scenes", "meta", "provider", "model"}."""
     n = section_count(seconds)
-    words_per_section = max(25, int((seconds - 25) / n * 2.5))
+
     outline_prompt = f"""Channel: {channel.name} | Niche: {channel.niche} | Audience: {channel.target_audience or 'general'}
 Language for everything spoken or written on screen: {language_name} (icons stay in English)
 Topic: {topic.title}
@@ -85,22 +92,27 @@ Sources:
 {sources_txt}
 
 Plan a {seconds}-second whiteboard explainer with exactly {n} sections.
-- title: a curiosity-driven video title (max 70 characters).
-- hook: small_text (1-3 words, e.g. "Only"), big_text (1-3 punchy words shown huge, e.g. "4 HOURS"),
+Every word must be about THIS topic. The formats below are shapes, not words to reuse.
+- title: a curiosity-driven video title about the topic (max 70 characters).
+- hook: small_text (1-3 small words), big_text (1-3 punchy words from the topic, shown huge),
   say: 2 short spoken sentences that make the viewer want to keep watching, icon: one doodle noun.
-- sections: kicker (1-3 word category in capitals, e.g. "THE NIGHT SHIFT"), title (2-5 words),
-  icon (one doodle noun), point (one sentence: what this section explains).
-- recap: {min(4, n)} very short lines like "Brain: foggy, moody" summarising the sections.
-- takeaway: the one action to remember, 2-5 words, e.g. "Sleep 7-9 hours".
-- thumbnail: text (2-4 words in capitals ending with "..." if it teases, e.g. "YOUR BRAIN ON..."),
-  icon (the main doodle noun), good_label and bad_label (1-2 words each for a good-vs-bad comparison,
-  e.g. "8 HOURS" and "4 HOURS"; use empty strings if a comparison does not fit)."""
+- sections: exactly {n}, each one different: kicker (1-3 word category in capitals), title (2-5 words),
+  icon (one doodle noun), point (one sentence: what this section explains). Go from the cause, through
+  what happens step by step, to what the viewer can do.
+- recap: {min(4, n)} very short "Thing: effect" lines summarising the sections.
+- takeaway: the one action to remember, 2-5 words.
+- thumbnail: text (2-4 words in capitals, may end with "..." to tease), icon (the main doodle noun),
+  good_label and bad_label (1-2 words each, a good-vs-bad comparison from this topic; empty strings if
+  no comparison fits)."""
     res = call(OUTLINE_SYSTEM, outline_prompt, OUTLINE_SCHEMA, "script_outline")
     o = res.data if isinstance(res.data, dict) else {}
-    secs = [s for s in (o.get("sections") or []) if isinstance(s, dict) and _c(s.get("title"))][:12]
+    secs = [s for s in (o.get("sections") or []) if isinstance(s, dict) and _c(s.get("title"))][:20]
     if len(secs) < 2:
         raise ValueError("The model did not return enough sections")
     title = _c(o.get("title"))[:120] or topic.title
+    # size each section from the sections we actually got, so the video reaches the target length
+    words_per_section = max(25, int((seconds - 25) / len(secs) * WORDS_PER_SEC))
+    lines_per_section = max(3, min(7, round(words_per_section / 12)))
     scenes: list[dict] = []
 
     hook = o.get("hook") if isinstance(o.get("hook"), dict) else {}
@@ -119,13 +131,27 @@ Sources:
 {sources_txt}
 
 Write scene {i + 1}: "{_c(sec.get('title'))}" - {_c(sec.get('point'))}
-About {words_per_section} spoken words in 3 or 4 lines. Main icon idea: {_c(sec.get('icon')) or 'any'}."""
+Write {lines_per_section} lines, about {words_per_section} spoken words in total. Explain clearly, with
+a concrete everyday example. Main icon idea: {_c(sec.get('icon')) or 'any'}."""
         try:
             d = call(SECTION_SYSTEM, prompt, SECTION_SCHEMA, "script_section").data
         except Exception:  # noqa: BLE001 - one weak section should not lose the whole script
             d = {}
         lines = [{"say": _c(ln.get("say")), "bullet": _c(ln.get("bullet"))[:48]}
-                 for ln in (d.get("lines") or []) if isinstance(ln, dict) and _c(ln.get("say"))][:5]
+                 for ln in (d.get("lines") or []) if isinstance(ln, dict) and _c(ln.get("say"))][:8]
+        if lines and _words(lines) < words_per_section * 0.6:  # small models write short: ask once for more
+            more_prompt = (prompt + "\nAlready written:\n" + "\n".join(ln["say"] for ln in lines)
+                           + f"\nAdd {max(2, lines_per_section - len(lines))} NEW lines that continue this scene "
+                             "with more detail. Do not repeat the lines above.")
+            try:
+                extra = call(SECTION_SYSTEM, more_prompt, SECTION_SCHEMA, "script_section").data
+                seen = {ln["say"].lower() for ln in lines}
+                for ln in extra.get("lines") or []:
+                    if isinstance(ln, dict) and _c(ln.get("say")) and _c(ln.get("say")).lower() not in seen:
+                        lines.append({"say": _c(ln.get("say")), "bullet": _c(ln.get("bullet"))[:48]})
+            except Exception:  # noqa: BLE001
+                pass
+            lines = lines[:8]
         if not lines:
             point = _c(sec.get("point"))
             if not point:

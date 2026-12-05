@@ -83,7 +83,7 @@ def test_doodle_script_generation_structure():
     ch = SimpleNamespace(name="Body Basics", niche="Health", target_audience="adults")
     cs = SimpleNamespace(cta="Share this with a friend. Subscribe for more.")
     topic = SimpleNamespace(title="Sleeping 4 hours", angle="")
-    d = doodle_script.generate(call, ch, cs, topic, "English", "(none)", 200)
+    d = doodle_script.generate(call, ch, cs, topic, "English", "(none)", 50)
     layouts = [s["layout"] for s in d["scenes"]]
     assert layouts[0] == "hook" and layouts[-1] == "cta" and "recap" in layouts and layouts.count("section") == 2
     assert all(c[1] for c in calls)  # every call carries a JSON schema
@@ -170,3 +170,66 @@ def test_quick_style_switch_turns_on_cartoon_thumbnail(client_factory):
     assert r.json()["video_style"] == "doodle"
     assert r.json()["settings"]["thumbnail_template"] == "cartoon"
     assert c.put(f"/api/channels/{ch['id']}/style", json={"video_style": "sketchy"}, headers=H).status_code == 422
+
+
+def test_short_sections_get_topped_up_to_reach_length():
+    from types import SimpleNamespace
+
+    from app.providers.llm.base import LLMResult
+    from app.services import doodle_script
+
+    n = {"section": 0}
+
+    def call(system, prompt, schema, op):
+        if op == "script_outline":
+            return LLMResult(data=OUTLINE, provider="ollama", model="m")
+        n["section"] += 1
+        k = n["section"]
+        return LLMResult(data={"lines": [{"say": f"Fact number {k} about sleep and the body.", "bullet": f"fact {k}"}],
+                               "icons": ["brain"], "label": ""}, provider="ollama", model="m")
+
+    ch = SimpleNamespace(name="B", niche="Health", target_audience="")
+    d = doodle_script.generate(call, ch, SimpleNamespace(cta=""), SimpleNamespace(title="t", angle=""), "English",
+                               "(none)", 300)
+    assert n["section"] == 4  # one top-up call per short section
+    assert all(len(sc["lines"]) == 2 for sc in d["scenes"] if sc["layout"] == "section")
+
+
+def test_held_format_mismatch_can_be_approved_and_posted_now(client_factory, uid, tmp_path):
+    """The user's case: tagged 9:16, rendered 1920x1080. Approve re-checks the real file; Post now
+    creates a due job for the connected YouTube account."""
+    import uuid as _uuid
+
+    from app.db.models import SocialAccount, Video
+    from app.db.session import system_session
+    from app.services.common import org_dir, rel
+
+    c, make_channel, H = client_factory
+    ch = make_channel(c, video_style="doodle")
+    org_id = ch["org_id"]
+    out = org_dir(_uuid.UUID(org_id), "videos") / f"{uid()}.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=white:s=1920x1080:d=40:r=30",
+                    "-f", "lavfi", "-i", "sine=frequency=300:duration=40", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-shortest", str(out)], check=True)
+    with system_session() as s:
+        v = Video(org_id=_uuid.UUID(org_id), channel_id=_uuid.UUID(ch["id"]), status="held", aspect_ratio="9:16",
+                  production_mode="doodle", file_path=rel(out), width=1920, height=1080, title="Test",
+                  qc={"passed": False, "errors": ["Resolution 1920x1080 does not match 9:16 target (1080, 1920)"]},
+                  hold_reasons=["Quality: Resolution 1920x1080 does not match 9:16 target (1080, 1920)"])
+        acc = SocialAccount(org_id=_uuid.UUID(org_id), platform="youtube", external_id=uid(), name="Yotube khan")
+        s.add_all([v, acc])
+        s.flush()
+        vid, acc_id = str(v.id), str(acc.id)
+
+    targets = c.get(f"/api/videos/{vid}/targets").json()
+    assert targets[0]["platform"] == "youtube" and targets[0]["name"] == "Yotube khan"
+    r = c.post(f"/api/videos/{vid}/approve", headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["video"]["aspect_ratio"] == "16:9" and r.json()["video"]["qc"]["passed"]
+    assert r.json()["jobs_created"] >= 1
+    r = c.post(f"/api/videos/{vid}/post-now", json={"account_ids": [acc_id]}, headers=H)
+    assert r.status_code == 200, r.text
+    job = r.json()["jobs"][0]
+    assert job["platform"] == "youtube" and job["status"] == "scheduled"
+    from app.services.publishing import claim_due_jobs
+    assert _uuid.UUID(job["id"]) in claim_due_jobs(limit=50)

@@ -127,6 +127,10 @@ def render_and_package(video_id) -> None:
         cs = s.get(ChannelSettings, v.channel_id)
         sc = s.get(Script, v.script_id)
         v.voice = choice.as_dict()
+        # Render with the channel's current settings and record them on the video, so the quality check
+        # compares against the format that was actually rendered (settings may change after queueing).
+        v.aspect_ratio, v.production_mode = cs.aspect_ratio, ch.video_style
+        v.target_duration_sec = (cs.duration_min_sec + cs.duration_max_sec) // 2
         if choice.fallback_reason:
             notify(s, org.id, f"Voice fallback: {ch.name}", choice.fallback_reason, "warning", f"/studio?video={v.id}")
         tracks = _music_file(org.id) if cs.music_enabled else []

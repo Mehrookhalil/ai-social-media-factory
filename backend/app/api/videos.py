@@ -10,11 +10,13 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from ..db.models import (Caption, Channel, ChannelSettings, Organization, PublishingJob, Script, Task, Thumbnail,
-                         Video)
+from ..db.models import (Caption, Channel, ChannelSettings, ChannelSocialAccount, Organization, PublishingJob, Script,
+                         SocialAccount, Task, Thumbnail, Video)
+from ..pipeline.media import SIZES
+from ..pipeline.quality import check_video
 from ..pipeline.thumbnails import KINDS, TEMPLATES, render_thumbnail
 from ..services.common import abs_path, audit, org_dir, path_belongs_to_org, rel
-from ..services.scheduling import schedule_video
+from ..services.scheduling import history, schedule_video
 from .deps import Ctx, editor, get_ctx
 from .serialize import row
 
@@ -108,13 +110,105 @@ def approve_video(video_id: uuid.UUID, ctx: Ctx = Depends(editor)):
     v = _video(ctx, video_id)
     if not v.file_path or v.status not in ("held", "ready"):
         raise HTTPException(409, "Only rendered held/ready videos can be approved")
+    _recheck_format(ctx, v)
     if not (v.qc or {}).get("passed"):
         raise HTTPException(409, "This video failed quality checks; re-render it instead")
     v.status, v.hold_reasons = "ready", []
     org = ctx.db.get(Organization, ctx.org_id)
     jobs = schedule_video(ctx.db, org, v)
     audit(ctx.db, ctx.org_id, "video.approve", user_id=ctx.user_id, entity="video", entity_id=v.id)
-    return {"video": _video_out(ctx, v), "jobs_created": len(jobs)}
+    out = {"video": _video_out(ctx, v), "jobs_created": len(jobs)}
+    if not jobs:
+        out["note"] = ("Approved. No publishing times are set for this channel, so nothing was scheduled. "
+                       "Use Post now, or add times in Channels > Settings.")
+    return out
+
+
+def _recheck_format(ctx: Ctx, v: Video) -> None:
+    """A video held only because its stored format tag disagreed with the real file (e.g. the channel
+    format changed after it was queued): re-tag it from the file and re-run the quality check."""
+    qc = v.qc or {}
+    if qc.get("passed") or not v.file_path:
+        return
+    if not all(e.startswith("Resolution") for e in qc.get("errors") or []):
+        return
+    real = next((a for a, size in SIZES.items() if size == (v.width, v.height)), None)
+    if not real or real == v.aspect_ratio:
+        return
+    cs = ctx.db.get(ChannelSettings, v.channel_id)
+    v.aspect_ratio = real
+    v.qc = check_video(abs_path(v.file_path), real, cs.duration_min_sec, cs.duration_max_sec)
+    v.hold_reasons = [] if v.qc.get("passed") else [f"Quality: {e}" for e in v.qc["errors"]]
+
+
+class PostNowIn(BaseModel):
+    account_ids: list[uuid.UUID] = Field(min_length=1, max_length=10)
+
+
+@router.get("/videos/{video_id}/targets")
+def publish_targets(video_id: uuid.UUID, ctx: Ctx = Depends(get_ctx)):
+    """Connected accounts this video can be posted to (the channel's linked accounts first)."""
+    v = _video(ctx, video_id)
+    linked = {l.social_account_id for l in ctx.db.scalars(
+        select(ChannelSocialAccount).where(ChannelSocialAccount.channel_id == v.channel_id,
+                                           ChannelSocialAccount.enabled.is_(True)))}
+    eligible = (v.qc or {}).get("platforms") or {}
+    out = []
+    for a in ctx.db.scalars(select(SocialAccount).where(SocialAccount.org_id == ctx.org_id)
+                            .order_by(SocialAccount.platform, SocialAccount.name)):
+        e = eligible.get(a.platform) or {}
+        out.append({"id": str(a.id), "platform": a.platform, "name": a.name, "handle": a.handle, "status": a.status,
+                    "linked": a.id in linked, "eligible": e.get("ok", True), "reasons": e.get("reasons", [])})
+    out.sort(key=lambda x: (not x["linked"], x["platform"]))
+    return out
+
+
+@router.post("/videos/{video_id}/post-now")
+def post_now(video_id: uuid.UUID, body: PostNowIn, ctx: Ctx = Depends(editor)):
+    """Publish right away to the chosen connected accounts (the worker uploads within a minute)."""
+    v = _video(ctx, video_id)
+    if not v.file_path or v.status not in ("held", "ready", "scheduled", "published"):
+        raise HTTPException(409, "Only rendered videos can be posted")
+    _recheck_format(ctx, v)
+    if not (v.qc or {}).get("passed"):
+        raise HTTPException(409, "This video failed quality checks; re-render it first")
+    now = dt.datetime.now(dt.UTC)
+    created = []
+    for acc_id in body.account_ids:
+        acc = ctx.db.get(SocialAccount, acc_id)
+        if not acc or acc.org_id != ctx.org_id:
+            raise HTTPException(404, "Account not found")
+        if acc.status != "connected":
+            raise HTTPException(409, f"{acc.name} needs to be reconnected in Social Accounts first")
+        e = ((v.qc or {}).get("platforms") or {}).get(acc.platform) or {}
+        if e and not e.get("ok", True):
+            raise HTTPException(409, f"Not eligible for {acc.platform}: {'; '.join(e.get('reasons') or [])}")
+        busy = ctx.db.scalar(select(PublishingJob).where(
+            PublishingJob.video_id == v.id, PublishingJob.social_account_id == acc.id,
+            PublishingJob.status.in_(("processing", "published"))))
+        if busy:
+            raise HTTPException(409, f"Already {busy.status} on {acc.name}")
+        # reuse a pending job for this account (move it to now), otherwise create one
+        job = ctx.db.scalar(select(PublishingJob).where(
+            PublishingJob.video_id == v.id, PublishingJob.social_account_id == acc.id,
+            PublishingJob.status.in_(("scheduled", "held", "failed", "cancelled", "awaiting_manual"))))
+        status, note = "scheduled", None
+        if acc.platform == "tiktok" and (acc.meta or {}).get("require_confirmation", True):
+            status, note = "held", "Confirm TikTok privacy to post"
+        if job:
+            job.scheduled_at, job.status, job.last_error, job.next_attempt_at = now, status, note, None
+        else:
+            job = PublishingJob(org_id=ctx.org_id, video_id=v.id, social_account_id=acc.id, platform=acc.platform,
+                                scheduled_at=now, status=status, last_error=note,
+                                idempotency_key=f"{v.id}:{acc.platform}:{acc.id}:now:{uuid.uuid4().hex[:6]}")
+            ctx.db.add(job)
+        ctx.db.flush()
+        history(ctx.db, job, "post_now", by=str(ctx.user_id))
+        created.append(job)
+    if v.status in ("held", "ready"):
+        v.status, v.hold_reasons = "scheduled", []
+    audit(ctx.db, ctx.org_id, "video.post_now", user_id=ctx.user_id, entity="video", entity_id=v.id)
+    return {"video": _video_out(ctx, v, full=True), "jobs": [row(j, exclude={"platform_state"}) for j in created]}
 
 
 @router.post("/videos/{video_id}/cancel")
