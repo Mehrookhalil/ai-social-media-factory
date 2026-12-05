@@ -233,3 +233,38 @@ def test_rate_limit_on_code_guessing(uid, monkeypatch):
     codes = [c.post("/api/auth/verify-email", json={"email": email, "code": "111111"}, headers=H).status_code
              for _ in range(4)]
     assert codes == [400, 400, 400, 429]
+
+
+def test_first_run_email_setup_is_closed_once_accounts_exist(uid):
+    c = TestClient(app)
+    c.post("/api/auth/register", json=signup_body(f"exists{uid()}@example.com"), headers=H)
+    n = len(OUTBOX)
+    r = c.post("/api/auth/setup-email", json={"username": "attacker@gmail.com", "password": "abcdefghijklmnop"}, headers=H)
+    assert r.status_code == 403 and len(OUTBOX) == n
+
+
+def test_first_account_must_verify_too(monkeypatch, uid):
+    """Even on a fresh install the first account gets a code; without email set up it is refused."""
+    from app.api import auth as a
+    monkeypatch.setattr(a, "func", _CountZero(a.func))
+    c = TestClient(app)
+    email = f"first{uid()}@example.com"
+    r = c.post("/api/auth/register", json=signup_body(email), headers=H)
+    assert r.status_code == 200 and r.json()["verification_required"] is True
+    assert c.get("/api/auth/me").status_code == 401
+    from app.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "smtp_username", "")
+    r = c.post("/api/auth/register", json=signup_body(f"first2{uid()}@example.com"), headers=H)
+    assert r.status_code == 503 and "Gmail" in r.json()["detail"]
+
+
+class _CountZero:
+    """Makes `select(func.count())` in the auth module report an empty users table (simulates a fresh install)."""
+    def __init__(self, real):
+        self._real = real
+
+    def __getattr__(self, name):
+        if name == "count":
+            from sqlalchemy import literal
+            return lambda *a, **k: literal(0)
+        return getattr(self._real, name)

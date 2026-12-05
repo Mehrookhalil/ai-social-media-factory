@@ -10,7 +10,9 @@ code and link to choose a new password.
 * Each sign-up gets **its own private workspace** (company name, or the person's name) and is its owner.
   Workspaces cannot see each other (PostgreSQL row-level security).
 * The **first account ever created** is the installation administrator. Only it sees the Email card in
-  API Configuration. It can be created before email is set up (nobody could send it a code).
+  API Configuration. On a fresh install the sign-up page first asks for the Gmail sender (step 1 of 2), so
+  the administrator verifies their email with a code too.
+* If this browser is already signed in, the sign-in and sign-up pages say so and offer **Sign out**.
 * Accounts that existed before this feature are treated as already verified.
 * To stop strangers creating accounts, set `ALLOW_REGISTRATION=false` in `.env`.
 

@@ -33,8 +33,8 @@ email_limiter = RateLimiter(limit=5, window_sec=600)
 
 BAD_CODE = "That code is incorrect or has expired. Check your latest email, or ask for a new code."
 BAD_LINK = "This link is invalid, already used or expired. Ask for a new one."
-NO_EMAIL = ("Sign-up is not available yet because outgoing email has not been set up. "
-            "Please contact the administrator.")
+NO_EMAIL = ("Sign-up is paused because email sending is not connected yet (it is needed for the 6-digit code). "
+            "Administrator: sign in and open API Configuration > Email.")
 NAME_RE = re.compile(r"^[^\x00-\x1f<>]{1,60}$")
 
 
@@ -146,10 +146,12 @@ def register(body: RegisterIn, request: Request, response: Response, bg: Backgro
         if not first_run and not settings.allow_registration:
             raise HTTPException(403, "Sign-up is closed on this installation. Ask the administrator for an account.")
         ready = mail.email_ready(s)
-        # The very first (administrator) account can be created before email is set up: nobody could send it a code.
-        needs_verify = settings.require_email_verification and not (first_run and not ready)
+        # Everyone verifies, the first (administrator) account too: on a fresh install the sign-up page first
+        # asks for the Gmail sender (see /auth/setup-email). REQUIRE_EMAIL_VERIFICATION=false is the offline escape.
+        needs_verify = settings.require_email_verification
         if needs_verify and not ready:
-            raise HTTPException(503, NO_EMAIL)
+            raise HTTPException(503, NO_EMAIL if not first_run else
+                                "Connect the Gmail account that sends verification codes first.")
 
         existing = _find_user(s, email)
         if existing:
@@ -174,8 +176,6 @@ def register(body: RegisterIn, request: Request, response: Response, bg: Backgro
         org = Organization(name=org_name[:120])
         user = User(email=email, password_hash=hash_password(body.password), is_superadmin=first_run)
         _apply_profile(user, body)
-        if not needs_verify and first_run:
-            user.email_verified_at = _now()
         s.add_all([org, user])
         s.flush()
         s.add(Membership(org_id=org.id, user_id=user.id, role="owner"))
@@ -449,3 +449,33 @@ def test_email_config(body: TestIn, ctx: Ctx = Depends(superadmin)):
             raise HTTPException(400, str(exc))
     return {"ok": True, "sent_to": to}
 
+
+# ------------------------------------------------------------------------------------------ first-run email setup
+@router.post("/setup-email")
+def setup_email(body: SmtpIn, request: Request):
+    """Fresh install only (no accounts yet): connect the Gmail sender so even the first account verifies its email.
+    The settings are saved only after a test email to the sender address goes through."""
+    signup_limiter.check(f"setup:{_ip(request)}")
+    if not body.password:
+        raise HTTPException(422, "Enter the 16-letter App Password from Google")
+    with system_session() as s:
+        if s.scalar(select(func.count()).select_from(User)) > 0:
+            raise HTTPException(403, "Email settings can only be changed by the administrator in API Configuration")
+        pwd = body.password.replace(" ", "").strip()
+        cfg = mail.SmtpConfig(host=body.host.strip(), port=body.port, security=body.security,
+                              username=str(body.username).lower(), password=pwd,
+                              from_email=str(body.from_email or body.username).lower(),
+                              from_name=" ".join(body.from_name.split()) or get_settings().smtp_from_name,
+                              source="dashboard")
+        subject, text, html_body = mail.smtp_test_email()
+        try:
+            mail.deliver(cfg, cfg.from_email, subject, text, html_body)
+        except mail.EmailError as exc:
+            raise HTTPException(400, str(exc))
+        row = s.get(SystemSetting, mail.SMTP_KEY) or SystemSetting(key=mail.SMTP_KEY, value={})
+        s.add(row)
+        row.value = {"host": cfg.host, "port": cfg.port, "security": cfg.security, "username": cfg.username,
+                     "from_email": str(body.from_email).lower() if body.from_email else "", "from_name": cfg.from_name}
+        row.secret_enc = encrypt_secret(pwd)
+        audit(s, None, "email.config_first_run", ip=_ip(request))
+    return {"ok": True, "sender": cfg.from_email}

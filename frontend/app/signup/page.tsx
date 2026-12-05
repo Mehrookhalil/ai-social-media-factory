@@ -2,11 +2,11 @@
 import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Building2, User, UserPlus } from "lucide-react";
+import { Building2, Mail, User, UserPlus } from "lucide-react";
 import { api } from "@/lib/api";
 import { guessCountry } from "@/lib/countries";
 import { Spinner } from "@/components/ui";
-import { AuthShell, CountrySelect, Notice, PasswordInput, PasswordStrength } from "@/components/auth";
+import { AuthShell, CountrySelect, Notice, PasswordInput, PasswordStrength, SignedInPanel, useSignedIn } from "@/components/auth";
 
 type Status = { first_run: boolean; registration_open: boolean; email_ready: boolean; verification_required: boolean };
 
@@ -18,16 +18,19 @@ function SignupForm() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
+  const signedIn = useSignedIn();
+  const loadStatus = () => api.get<Status>("/auth/status").then(setStatus).catch((e) => setError(e.message));
 
   useEffect(() => {
-    api.get<Status>("/auth/status").then(setStatus).catch((e) => setError(e.message));
+    loadStatus();
     setF((x) => ({ ...x, country: x.country || guessCountry() }));
   }, []);
 
+  const needsEmailSetup = !!status && status.first_run && status.verification_required && !status.email_ready;
   const unavailable = status && (!status.registration_open
     ? "Sign-up is closed on this installation. Ask the administrator to create an account for you."
     : !status.first_run && status.verification_required && !status.email_ready
-      ? "Sign-up is not available yet because outgoing email has not been set up. Please contact the administrator." : null);
+      ? "EMAIL_NOT_READY" : null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -55,11 +58,14 @@ function SignupForm() {
   );
 
   return (
-    <AuthShell title={status?.first_run ? "Create the administrator account" : "Create your account"}
+    <AuthShell step={1} title={status?.first_run ? "Create the administrator account" : "Create your account"}
       subtitle={status?.first_run ? "This first account manages the installation and its email settings."
         : "Get your own private workspace in a minute. We'll email you a code to confirm it's you."}
       footer={<>Already have an account? <Link href="/login" className="font-medium text-brand hover:underline">Sign in</Link></>}>
-      {unavailable && <Notice kind="err">{unavailable}</Notice>}
+      {signedIn ? <SignedInPanel me={signedIn} /> : signedIn === undefined || !status ? null : needsEmailSetup ? <EmailSetup onDone={loadStatus} /> : <>
+      {unavailable === "EMAIL_NOT_READY" ? <Notice kind="err"><b>Sign-up is paused: email sending is not connected yet.</b> We need it to send your 6-digit code.
+        If you run this installation, <Link href="/login" className="underline">sign in</Link> with your administrator account and open <b>API Configuration → Email</b> to connect Gmail.</Notice>
+        : unavailable && <Notice kind="err">{unavailable}</Notice>}
       {error && <Notice kind="err">{error}</Notice>}
       <form onSubmit={submit} className="space-y-5">
         <fieldset>
@@ -92,8 +98,40 @@ function SignupForm() {
         <button className="btn-primary w-full py-2.5" disabled={busy || !!unavailable || !status}>
           {busy ? <Spinner /> : <UserPlus className="h-4 w-4" />}Create account</button>
         <p className="text-center text-xs text-mute">Your password is stored securely hashed. We only use your email for sign-in and security messages.</p>
-      </form>
+      </form></>}
     </AuthShell>
+  );
+}
+
+/** Fresh install: connect the Gmail account that sends the 6-digit codes, so even the first account verifies. */
+function EmailSetup({ onDone }: { onDone: () => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try { await api.post("/auth/setup-email", { username: username.trim(), password }); onDone(); }
+    catch (err) { setError((err as Error).message); setBusy(false); }
+  }
+  return (
+    <form onSubmit={save} className="space-y-5">
+      <Notice><b>Step 1 of 2: connect the Gmail that sends the codes.</b> Every new account, yours included, gets a 6-digit
+        code by email to prove the address is real. This is only for sending those emails. Nobody who signs up sees it.</Notice>
+      {error && <Notice kind="err">{error}</Notice>}
+      <ol className="list-decimal space-y-1 pl-5 text-sm text-mute">
+        <li>Sign in to the Gmail account that should send the codes.</li>
+        <li>Turn on <a className="text-brand underline" href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noreferrer">2-Step Verification</a> for that Gmail (Google requires it before step 3).</li>
+        <li>Open <a className="text-brand underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">App Passwords</a>, type &quot;AI Factory&quot;, click Create and copy the 16 letters.</li>
+      </ol>
+      <div><label htmlFor="gmail" className="label">Gmail address that sends the codes</label>
+        <input id="gmail" className="input" type="email" required placeholder="yourfactory@gmail.com" value={username} onChange={(e) => setUsername(e.target.value)} /></div>
+      <div><label htmlFor="apppw" className="label">App Password (16 letters from Google)</label>
+        <PasswordInput id="apppw" autoComplete="off" placeholder="abcd efgh ijkl mnop" value={password} onChange={setPassword} /></div>
+      <button className="btn-primary w-full py-2.5" disabled={busy}>{busy ? <Spinner /> : <Mail className="h-4 w-4" />}Test and continue</button>
+      <p className="text-center text-xs text-mute">We send a test email to that Gmail address. If it goes through, you continue to create your account.</p>
+    </form>
   );
 }
 
