@@ -123,7 +123,7 @@ export default function ChannelsPage() {
             </Field>
             <Field label="Video style" hint="Whiteboard cartoon explainer: like a hand-drawn explainer with a pencil drawing each idea. Works in every size; for long YouTube videos pick 16:9 and 2 to 4 minutes in Settings.">
               <select className="input" value={edit.video_style} onChange={(e) => setEdit({ ...edit, video_style: e.target.value })}>
-                <option value="doodle">Whiteboard cartoon explainer (hand-drawn doodles, bullets, cartoon thumbnail)</option>
+                <option value="doodle">✏️ Whiteboard / pencil sketch cartoon explainer (like the sleep video)</option>
                 <option value="faceless">Faceless (stock footage + voiceover)</option>
                 <option value="animated">Animated (kinetic text, charts)</option>
                 <option value="realistic">Realistic AI visuals (local Stable Diffusion)</option>

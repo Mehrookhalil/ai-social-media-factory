@@ -151,6 +151,24 @@ def update_channel(channel_id: uuid.UUID, body: ChannelIn, ctx: Ctx = Depends(ed
     return _out(ctx, ch)
 
 
+class StyleIn(BaseModel):
+    video_style: str = Field(pattern="^(faceless|animated|realistic|doodle)$")
+
+
+@router.put("/{channel_id}/style")
+def update_style(channel_id: uuid.UUID, body: StyleIn, ctx: Ctx = Depends(editor)):
+    """Quick style switch (used by the AI Content Generator). The whiteboard style also turns on the
+    matching cartoon thumbnail."""
+    ch = _get(ctx, channel_id)
+    ch.video_style = body.video_style
+    cs = ctx.db.get(ChannelSettings, channel_id)
+    if cs and body.video_style == "doodle":
+        cs.thumbnail_template = "cartoon"
+    audit(ctx.db, ctx.org_id, "channel.style", user_id=ctx.user_id, entity="channel", entity_id=ch.id)
+    ctx.db.flush()
+    return _out(ctx, ch)
+
+
 @router.put("/{channel_id}/settings")
 def update_settings(channel_id: uuid.UUID, body: SettingsIn, ctx: Ctx = Depends(editor)):
     _get(ctx, channel_id)
