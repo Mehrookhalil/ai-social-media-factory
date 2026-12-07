@@ -1,0 +1,17 @@
+# Public entry point. Caddy gets and renews the https certificate for {$DOMAIN} by itself (free, Let's Encrypt).
+{$DOMAIN} {
+	encode zstd gzip
+
+	# API, OAuth callbacks and media go straight to FastAPI; everything else is the dashboard.
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

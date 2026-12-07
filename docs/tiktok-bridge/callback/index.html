@@ -8,6 +8,7 @@
 // TikTok only accepts https redirect addresses. Host this page on any free https static host (e.g. GitHub
 // Pages), register its address as the TikTok redirect URI and as TIKTOK_REDIRECT_URI in .env. It passes
 // TikTok's one-time code and state to the factory running on this computer and stores nothing.
+// Live server (docs/DEPLOY.md): change LOCAL_CALLBACK to "https://<your domain>/api/oauth/tiktok/callback".
 var LOCAL_CALLBACK = "http://localhost:8000/api/oauth/tiktok/callback";
 var target = LOCAL_CALLBACK + window.location.search;
 document.getElementById("go").href = target;
