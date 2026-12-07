@@ -44,6 +44,7 @@ Without Docker, see [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Documentation
 
+- [docs/PC-LIVE.md](docs/PC-LIVE.md): go live from your own PC with a free Cloudflare Tunnel
 - [docs/DEPLOY.md](docs/DEPLOY.md): go live for free (Oracle Cloud Always Free + DuckDNS + automatic https)
 - [docs/INSTALL.md](docs/INSTALL.md): Docker and manual installation (backend, frontend, database, Ollama, FFmpeg, voices), admin setup
 - [docs/SUPABASE.md](docs/SUPABASE.md): using Supabase Free as the database
