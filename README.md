@@ -40,9 +40,11 @@ Open http://localhost:3000 and create your account (sign-up with email verificat
 Without Docker, see [docs/INSTALL.md](docs/INSTALL.md).
 
 > Automation runs only while the worker (and your computer) is running. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
+> To run it 24/7 on a free cloud server with its own https address, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Documentation
 
+- [docs/DEPLOY.md](docs/DEPLOY.md): go live for free (Oracle Cloud Always Free + DuckDNS + automatic https)
 - [docs/INSTALL.md](docs/INSTALL.md): Docker and manual installation (backend, frontend, database, Ollama, FFmpeg, voices), admin setup
 - [docs/SUPABASE.md](docs/SUPABASE.md): using Supabase Free as the database
 - [docs/PLATFORMS.md](docs/PLATFORMS.md): what to create on Google, Meta and TikTok, approvals, quotas

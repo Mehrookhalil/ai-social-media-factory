@@ -1,0 +1,34 @@
+# Live server add-on: public https address (Caddy + free Let's Encrypt certificate) and the bundled Ollama.
+# Used by scripts/server_setup.sh and scripts/server_update.sh:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Needs DOMAIN=<your domain> in .env (python scripts/generate_env.py --domain <your domain> writes it).
+services:
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env (python scripts/generate_env.py --domain ...)}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web, api]
+    restart: unless-stopped
+
+  api:
+    environment:
+      # Caddy is the only thing in front of the API; trust its X-Forwarded-* headers.
+      FORWARDED_ALLOW_IPS: "*"
+      OLLAMA_URL: http://ollama:11434
+
+  worker:
+    environment:
+      OLLAMA_URL: http://ollama:11434
+
+  ollama:
+    profiles: !reset []
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
