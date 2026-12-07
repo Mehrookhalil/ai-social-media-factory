@@ -197,6 +197,10 @@ def complete(s: Session, platform: str, code: str, state: str) -> tuple[object, 
                                       j.get("refresh_token"), j.get("expires_in"), j.get("refresh_expires_in"),
                                       meta={"username": user.get("username"), "privacy_level": "SELF_ONLY",
                                             "require_confirmation": True, "audited": False}))
+    # Analyze each newly connected channel first (videos, performance, niche demand, title ideas).
+    from .channel_insights import queue_analysis
+    for acc in accounts:
+        queue_analysis(s, org_id, acc)
     audit(s, org_id, "social.connected", user_id=st.user_id, entity="platform", entity_id=platform,
           detail={"accounts": [a.name for a in accounts]})
     return org_id, accounts

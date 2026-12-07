@@ -17,7 +17,8 @@ const CONNECT = [
 function Banner() {
   const q = useSearchParams();
   const ok = q.get("connected"), err = q.get("error");
-  if (ok) return <div className="mb-4 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">Connected {ok}: {q.get("count") || 0} account(s) added or updated.</div>;
+  if (ok) return <div className="mb-4 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">Connected {ok}: {q.get("count") || 0} account(s) added or updated.
+    {ok !== "instagram" && <> The app is now analyzing the channel first. <a className="font-semibold text-brand underline" href="/research">Open Channel Research</a> to watch it and get title ideas.</>}</div>;
   if (err) return <ErrorBox error={`Connection failed: ${err}`} />;
   return null;
 }

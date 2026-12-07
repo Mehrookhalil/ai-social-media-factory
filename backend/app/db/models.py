@@ -398,6 +398,22 @@ class AuditLog(Base):
     created_at: Mapped[dt.datetime] = _created()
 
 
+class ChannelInsight(Base):
+    __tablename__ = "channel_insights"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    org_id: Mapped[uuid.UUID] = _org_fk()
+    social_account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("social_accounts.id", ondelete="CASCADE"), nullable=False)
+    channel_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("channels.id", ondelete="SET NULL"))
+    platform: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="queued")
+    step: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    seeds: Mapped[list[str]] = _text_array()
+    report: Mapped[dict] = _jsonb()
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = _created()
+    finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Task(Base):
     __tablename__ = "tasks"
     id: Mapped[uuid.UUID] = _uuid_pk()

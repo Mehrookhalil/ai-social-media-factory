@@ -17,7 +17,11 @@ export default function GeneratorPage() {
   const channelsApi = useApi<any[]>("/channels");
   const channels = channelsApi.data || [];
   const [cid, setCid] = useState("");
-  useEffect(() => { if (!cid && channels.length) setCid(channels[0].id); }, [channels, cid]);
+  useEffect(() => {
+    if (cid || !channels.length) return;
+    const want = new URLSearchParams(window.location.search).get("channel");  // from Channel Research
+    setCid(want && channels.some((c) => c.id === want) ? want : channels[0].id);
+  }, [channels, cid]);
   const topics = useApi<any[]>(cid ? `/topics?channel_id=${cid}` : null);
   const scripts = useApi<any[]>(cid ? `/scripts?channel_id=${cid}` : null);
   const { busy, run } = useAction();
@@ -62,7 +66,7 @@ export default function GeneratorPage() {
               {topics.data.map((t) => (
                 <li key={t.id} className="flex items-start gap-3 py-3">
                   <div className="min-w-0 flex-1">
-                    <div className="font-medium">{t.title}</div>
+                    <div className="font-medium">{t.title}{t.source === "research" && <span className="ml-2"><Badge color="blue">from channel research</Badge></span>}</div>
                     {t.angle && <div className="text-xs text-mute">{t.angle}</div>}
                     {t.sources?.length > 0 && <div className="mt-1 text-xs text-mute">Sources: {t.sources.map((s: any, i: number) => <a key={i} href={s.url || s.link} target="_blank" rel="noreferrer" className="mr-2 underline">{s.title?.slice(0, 40) || "link"}</a>)}</div>}
                   </div>
