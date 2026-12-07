@@ -101,7 +101,12 @@ Then reconnect each account on **Social Accounts** (tokens from your PC install 
 
 - **Browser says the site can't be reached**: check step 1.4 (Security List) and that DuckDNS shows the
   server's current IP. `server_setup.sh` prints a warning if the address does not match.
-- **Certificate error**: Caddy retries by itself once the domain points at the server. See
+- **Certificate error**: Caddy retries by itself once the domain points at the server and ports are open;
+  to retry at once: `sudo docker restart factory-caddy-1`. Logs:
   `sudo docker compose -f docker-compose.yml -f docker-compose.prod.yml logs caddy`.
+- **Change the address later** (e.g. a new DuckDNS name): in `~/ai-social-media-factory` run
+  `sed -i "s/old\.duckdns\.org/new.duckdns.org/g" .env`, then
+  `sudo docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`, and update the redirect URIs
+  in step 5. Secrets and data are kept. Always pass both `-f` files: the prod file alone is incomplete.
 - **Server stopped by itself**: Oracle may stop Always Free VMs that stay nearly idle for 7 days. Nothing is
   deleted: press **Start** on the instance page and everything comes back on its own.
