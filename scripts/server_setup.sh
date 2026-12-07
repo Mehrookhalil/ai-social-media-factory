@@ -21,12 +21,18 @@ fi
 sudo systemctl enable --now docker >/dev/null
 
 step "Opening web ports 80 and 443 in this server's own firewall"
-# Oracle's Ubuntu images ship iptables rules that reject everything except SSH.
+# Oracle's Ubuntu images ship iptables rules that reject everything except SSH: add ours above that REJECT rule.
+if ! dpkg -s iptables-persistent >/dev/null 2>&1; then
+  echo iptables-persistent iptables-persistent/autosave_v4 boolean true | sudo debconf-set-selections
+  echo iptables-persistent iptables-persistent/autosave_v6 boolean true | sudo debconf-set-selections
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y iptables-persistent >/dev/null
+fi
+REJECT_AT="$(sudo iptables -L INPUT --line-numbers -n | awk '$2=="REJECT"{print $1; exit}')"
 for port in 80 443; do
   for proto in tcp udp; do
     [ "$port" = 80 ] && [ "$proto" = udp ] && continue
     sudo iptables -C INPUT -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null \
-      || sudo iptables -I INPUT 5 -p "$proto" --dport "$port" -j ACCEPT
+      || sudo iptables -I INPUT "${REJECT_AT:-1}" -p "$proto" --dport "$port" -j ACCEPT
   done
 done
 if command -v netfilter-persistent >/dev/null 2>&1; then sudo netfilter-persistent save >/dev/null; fi
