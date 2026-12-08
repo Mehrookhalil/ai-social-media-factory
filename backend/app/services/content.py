@@ -149,7 +149,7 @@ def _target_words(cs: ChannelSettings, language: str) -> tuple[int, int]:
 
 
 def generate_doodle_script(s: Session, org: Organization, channel: Channel, cs: ChannelSettings,
-                           topic: ContentTopic) -> Script:
+                           topic: ContentTopic, on_step=None) -> Script:
     """Whiteboard explainer: hook, sections with line-by-line bullets, recap, end card, thumbnail idea."""
     _, secs = _target_words(cs, channel.language)
     sources = topic.sources or []
@@ -165,7 +165,7 @@ def generate_doodle_script(s: Session, org: Organization, channel: Channel, cs: 
     for attempt in range(2):
         try:
             d = doodle_script.generate(call, channel, cs, topic, LANG_NAMES.get(channel.language, channel.language),
-                                       src_txt, secs)
+                                       src_txt, secs, on_step=on_step)
         except ValueError as exc:
             last_err = str(exc)
             continue
@@ -188,9 +188,10 @@ def generate_doodle_script(s: Session, org: Organization, channel: Channel, cs: 
 
 
 def generate_script(s: Session, org: Organization, channel: Channel, cs: ChannelSettings,
-                    topic: ContentTopic) -> Script:
+                    topic: ContentTopic, on_step=None) -> Script:
+    """on_step(fraction) reports how far the writing is (used by the Studio progress bar)."""
     if channel.video_style == "doodle":
-        return generate_doodle_script(s, org, channel, cs, topic)
+        return generate_doodle_script(s, org, channel, cs, topic, on_step=on_step)
     words, secs = _target_words(cs, channel.language)
     scenes_n = max(3, min(14, secs // 6))
     sources = topic.sources or []

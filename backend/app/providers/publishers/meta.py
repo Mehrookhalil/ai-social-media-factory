@@ -1,9 +1,13 @@
-"""Meta Graph API: Facebook Page Reels and Instagram Reels (resumable upload, no public URL needed).
+"""Meta Graph API: Facebook Page videos and Reels, and Instagram Reels (no public URL needed).
 
 Facebook Page Reels: 3-90s, 9:16, max 30 API-published reels per Page per 24h.
+Longer or landscape (16:9) videos go up as normal Page videos: POST /{page-id}/videos on
+graph-video.facebook.com with the file (up to 1 GB / 20 min), then poll until processing is ready.
 Instagram: 50 API-published posts per rolling 24h (GET /{ig-user-id}/content_publishing_limit).
 """
 from __future__ import annotations
+
+from contextlib import ExitStack
 
 import httpx
 
@@ -37,8 +41,57 @@ def _graph_error(r: httpx.Response, platform: str) -> None:
     raise FatalError(msg)
 
 
+GRAPH_VIDEO = "https://graph-video.facebook.com"
+
+
+def is_reel(ctx: PublishContext) -> bool:
+    return ctx.aspect_ratio == "9:16" and 0 < ctx.duration <= 90
+
+
+# ------------------------------------------------------------------------------------ Facebook Page video
+def publish_facebook_video(ctx: PublishContext) -> PublishOutcome:
+    """A long or landscape video posted to the Page's Videos tab and feed."""
+    page_id, token, st = ctx.account_external_id, ctx.access_token, ctx.state
+    st["kind"] = "page_video"
+    if not st.get("video_id"):
+        data = {"access_token": token, "title": ctx.title[:250], "description": ctx.description[:5000],
+                "published": "true"}
+        try:
+            with ExitStack() as stack:
+                files = {"source": (ctx.video_path.name, stack.enter_context(open(ctx.video_path, "rb")), "video/mp4")}
+                if ctx.thumbnail_path and ctx.thumbnail_path.exists():
+                    files["thumb"] = (ctx.thumbnail_path.name, stack.enter_context(open(ctx.thumbnail_path, "rb")),
+                                      "image/jpeg")
+                r = httpx.post(f"{GRAPH_VIDEO}/{_v()}/{page_id}/videos", data=data, files=files, timeout=1800)
+        except httpx.HTTPError as exc:
+            raise RetryableError(f"Facebook upload interrupted: {exc}") from exc
+        _graph_error(r, "Facebook")
+        vid = r.json().get("id")
+        if not vid:
+            raise RetryableError(f"Facebook did not return a video id: {r.text[:200]}")
+        st["video_id"] = vid
+    r = httpx.get(f"{GRAPH}/{_v()}/{st['video_id']}", params={"fields": "status,permalink_url",
+                                                              "access_token": token}, timeout=30)
+    _graph_error(r, "Facebook")
+    j = r.json()
+    status = j.get("status", {})
+    vs = status.get("video_status")
+    if vs == "error" or (status.get("processing_phase") or {}).get("status") == "error":
+        raise FatalError(f"Facebook processing failed: {status}")
+    if vs == "ready":
+        link = j.get("permalink_url")
+        url = f"https://www.facebook.com{link}" if link and link.startswith("/") else link
+        return PublishOutcome("published", st["video_id"], url or f"https://www.facebook.com/watch/?v={st['video_id']}",
+                              state=st)
+    return PublishOutcome("processing", st["video_id"], None, state=st, check_after_sec=60,
+                          note=f"Facebook status: {vs}")
+
+
 # ------------------------------------------------------------------------------------ Facebook Reels
 def publish_facebook(ctx: PublishContext) -> PublishOutcome:
+    """Short vertical videos become Reels; everything else a normal Page video."""
+    if ctx.state.get("kind") == "page_video" or (not ctx.state.get("video_id") and not is_reel(ctx)):
+        return publish_facebook_video(ctx)
     page_id, token, st = ctx.account_external_id, ctx.access_token, ctx.state
     if st.get("phase") == "finished":
         return _fb_check(ctx)

@@ -98,7 +98,7 @@ def retry_video(video_id: uuid.UUID, ctx: Ctx = Depends(editor)):
         sc = ctx.db.get(Script, v.script_id)
         if sc and sc.status == "needs_review":
             raise HTTPException(409, "The script is waiting for review. Approve or edit it first.")
-    v.status, v.error, v.hold_reasons = "queued", None, []
+    v.status, v.error, v.hold_reasons, v.progress = "queued", None, [], {}
     ctx.db.add(Task(org_id=ctx.org_id, kind="produce_video", idempotency_key=f"produce-retry:{v.id}:{uuid.uuid4().hex[:6]}",
                     max_attempts=1, payload={"channel_id": str(v.channel_id), "video_id": str(v.id)}))
     return _video_out(ctx, v)
@@ -163,18 +163,42 @@ def publish_targets(video_id: uuid.UUID, ctx: Ctx = Depends(get_ctx)):
     return out
 
 
+class ScheduleIn(PostNowIn):
+    scheduled_at: dt.datetime   # ISO time with time zone (the browser sends the user's local time)
+
+
 @router.post("/videos/{video_id}/post-now")
 def post_now(video_id: uuid.UUID, body: PostNowIn, ctx: Ctx = Depends(editor)):
     """Publish right away to the chosen connected accounts (the worker uploads within a minute)."""
+    return _queue_post(ctx, video_id, body.account_ids, dt.datetime.now(dt.UTC), "post_now")
+
+
+@router.post("/videos/{video_id}/schedule")
+def schedule_post(video_id: uuid.UUID, body: ScheduleIn, ctx: Ctx = Depends(editor)):
+    """Schedule the video for a chosen time on the chosen accounts. The server's worker uploads it at
+    that time by itself: the website does not need to be open."""
+    when = body.scheduled_at
+    if when.tzinfo is None:
+        raise HTTPException(422, "scheduled_at needs a time zone")
+    when = when.astimezone(dt.UTC)
+    now = dt.datetime.now(dt.UTC)
+    if when < now - dt.timedelta(minutes=2):
+        raise HTTPException(422, "That time is in the past. Pick a future time, or use Post now.")
+    if when > now + dt.timedelta(days=180):
+        raise HTTPException(422, "Pick a time within the next 6 months")
+    return _queue_post(ctx, video_id, body.account_ids, max(when, now), "scheduled_by_user")
+
+
+def _queue_post(ctx: Ctx, video_id: uuid.UUID, account_ids: list[uuid.UUID], when: dt.datetime, event: str) -> dict:
     v = _video(ctx, video_id)
     if not v.file_path or v.status not in ("held", "ready", "scheduled", "published"):
         raise HTTPException(409, "Only rendered videos can be posted")
     _recheck_format(ctx, v)
     if not (v.qc or {}).get("passed"):
         raise HTTPException(409, "This video failed quality checks; re-render it first")
-    now = dt.datetime.now(dt.UTC)
+    now = when
     created = []
-    for acc_id in body.account_ids:
+    for acc_id in account_ids:
         acc = ctx.db.get(SocialAccount, acc_id)
         if not acc or acc.org_id != ctx.org_id:
             raise HTTPException(404, "Account not found")
@@ -203,11 +227,11 @@ def post_now(video_id: uuid.UUID, body: PostNowIn, ctx: Ctx = Depends(editor)):
                                 idempotency_key=f"{v.id}:{acc.platform}:{acc.id}:now:{uuid.uuid4().hex[:6]}")
             ctx.db.add(job)
         ctx.db.flush()
-        history(ctx.db, job, "post_now", by=str(ctx.user_id))
+        history(ctx.db, job, event, by=str(ctx.user_id), at=when.isoformat())
         created.append(job)
     if v.status in ("held", "ready"):
         v.status, v.hold_reasons = "scheduled", []
-    audit(ctx.db, ctx.org_id, "video.post_now", user_id=ctx.user_id, entity="video", entity_id=v.id)
+    audit(ctx.db, ctx.org_id, f"video.{event}", user_id=ctx.user_id, entity="video", entity_id=v.id)
     return {"video": _video_out(ctx, v, full=True), "jobs": [row(j, exclude={"platform_state"}) for j in created]}
 
 

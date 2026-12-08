@@ -16,6 +16,7 @@ from ..providers.tts.engine import TTSError, natural_voice_exists, pick_voice
 from ..services import content
 from ..services.common import abs_path, notify, org_dir, org_settings, record_usage, rel
 from ..services.scheduling import schedule_video
+from ..services.progress import Progress
 from ..services.visuals import DBVisualSource
 from .media import MediaError
 from .quality import check_video
@@ -101,8 +102,10 @@ def create_video_row(org_id, channel_id, production_date: dt.date | None, slot_i
         return v.id
 
 
-def ensure_script(video_id) -> uuid.UUID:
+def ensure_script(video_id, progress=None) -> uuid.UUID:
     """Pick/generate topic and script for the video. Raises ProductionHeld if the script needs review."""
+    progress = progress or (lambda stage, frac=0.0, detail=None: None)
+    progress("script", 0.0)
     with system_session() as s:
         v = s.get(Video, video_id)
         if v.script_id:
@@ -120,7 +123,7 @@ def ensure_script(video_id) -> uuid.UUID:
             if not new:
                 raise content.ContentError("Could not find a new, non-duplicate topic")
             topic = new[0]
-        script = content.generate_script(s, org, ch, cs, topic)
+        script = content.generate_script(s, org, ch, cs, topic, on_step=lambda f: progress("script", f))
         v.script_id, v.title = script.id, script.title
         if script.status == "needs_review":
             s.flush()
@@ -128,7 +131,8 @@ def ensure_script(video_id) -> uuid.UUID:
         return script.id
 
 
-def render_and_package(video_id) -> None:
+def render_and_package(video_id, progress=None) -> None:
+    progress = progress or (lambda stage, frac=0.0, detail=None: None)
     with system_session() as s:
         v = s.get(Video, video_id)
         org = s.get(Organization, v.org_id)
@@ -141,6 +145,7 @@ def render_and_package(video_id) -> None:
         acknowledged = st.get("acknowledged_voices", [])
         language = ch.language
     # outside the DB session: the first use of a voice may download it (Kokoro is ~350 MB)
+    progress("voice", 0.0, "Loading the voice")
     try:
         choice = pick_voice(voice_cfg, language, acknowledged)
     except TTSError as exc:
@@ -176,7 +181,8 @@ def render_and_package(video_id) -> None:
     try:
         with system_session() as s:
             visuals = DBVisualSource(s, org_id, seed)
-            result = render_video(spec, work, out, visuals)
+            result = render_video(spec, work, out, visuals, progress=progress)
+            progress("thumbnails", 0.0)
             if visuals.errors:
                 notify(s, org_id, "Stock footage issues", "\n".join(visuals.errors[:5]), level="warning")
             record_usage(s, org_id, "ffmpeg", "render", "render_video", seconds=result.render_seconds,
@@ -230,7 +236,9 @@ def render_and_package(video_id) -> None:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def finalize(video_id) -> str:
+def finalize(video_id, progress=None) -> str:
+    if progress:
+        progress("checks", 0.0)
     with system_session() as s:
         v = s.get(Video, video_id)
         org = s.get(Organization, v.org_id)
@@ -266,10 +274,12 @@ def produce(org_id, channel_id, production_date: dt.date | None = None, slot_ind
         video_id = create_video_row(org_id, channel_id, production_date, slot_index, script_id)
         if video_id is None:
             return None  # duplicate job: this slot is already produced or in progress
+    progress = Progress(video_id)
     try:
-        ensure_script(video_id)
-        render_and_package(video_id)
-        finalize(video_id)
+        ensure_script(video_id, progress)
+        render_and_package(video_id, progress)
+        finalize(video_id, progress)
+        progress("done", 1.0)
     except ProductionHeld as exc:
         with system_session() as s:
             v = s.get(Video, video_id)

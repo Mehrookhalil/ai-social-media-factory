@@ -74,7 +74,10 @@ WORDS_PER_SEC = 2.5
 
 
 def section_count(seconds: int) -> int:
-    # ~15-20 s per section, plus hook, recap and end card (~25 s).
+    # Short videos: ~15-20 s per section. Long (3-5 min) videos: fewer, fuller chapters of ~25-30 s,
+    # like "Reason 1 ... Reason 6, The fix". Plus hook, recap and end card (~25 s).
+    if seconds >= 150:
+        return max(6, min(10, round((seconds - 30) / 26)))
     return max(2, min(20, round((seconds - 25) / 18)))
 
 
@@ -83,9 +86,11 @@ def _words(lines: list[dict]) -> int:
 
 
 def generate(call: Callable[[str, str, dict, str], LLMResult], channel: Channel, cs: ChannelSettings,
-             topic: ContentTopic, language_name: str, sources_txt: str, seconds: int) -> dict:
+             topic: ContentTopic, language_name: str, sources_txt: str, seconds: int, on_step=None) -> dict:
     """Returns {"title", "hook", "cta", "scenes", "meta", "provider", "model"}."""
     n = section_count(seconds)
+    step = on_step or (lambda frac: None)
+    step(0.02)
 
     outline_prompt = f"""Channel: {channel.name} | Niche: {channel.niche} | Audience: {channel.target_audience or 'general'}
 Language for everything spoken or written on screen: {language_name} (icons stay in English)
@@ -129,6 +134,7 @@ Every word must be about THIS topic. The formats below are shapes, not words to 
 
     outline_txt = "\n".join(f"{i + 1}. {_c(s.get('title'))}: {_c(s.get('point'))}" for i, s in enumerate(secs))
     for i, sec in enumerate(secs):
+        step(0.1 + 0.9 * i / len(secs))
         prompt = f"""Video: {title}
 Language: {language_name}
 All scenes:

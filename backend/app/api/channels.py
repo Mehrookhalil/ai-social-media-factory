@@ -169,6 +169,36 @@ def update_style(channel_id: uuid.UUID, body: StyleIn, ctx: Ctx = Depends(editor
     return _out(ctx, ch)
 
 
+# The look of the Bodyscribe sample videos: hand-drawn pencil sketches on cream paper, 16:9 YouTube
+# length (3-5 min, chaptered), cartoon thumbnail, and the same male narrator (Kokoro "Michael").
+PRESETS = {
+    "pencil_sketch": {"video_style": "doodle", "aspect_ratio": "16:9", "duration_min_sec": 180,
+                      "duration_max_sec": 300, "thumbnail_template": "cartoon", "voice_id": "kokoro:am_michael"},
+}
+
+
+class PresetIn(BaseModel):
+    preset: str = Field(pattern="^(pencil_sketch)$")
+    keep_voice: bool = False
+
+
+@router.put("/{channel_id}/preset")
+def apply_preset(channel_id: uuid.UUID, body: PresetIn, ctx: Ctx = Depends(editor)):
+    """One click: switch a channel to a complete look (style, format, length, thumbnail, voice)."""
+    ch = _get(ctx, channel_id)
+    p = PRESETS[body.preset]
+    cs = ctx.db.get(ChannelSettings, channel_id)
+    ch.video_style = p["video_style"]
+    if not body.keep_voice:
+        ch.default_voice = {**(ch.default_voice or {}), "voice_id": p["voice_id"]}
+    cs.aspect_ratio, cs.thumbnail_template = p["aspect_ratio"], p["thumbnail_template"]
+    cs.duration_min_sec, cs.duration_max_sec = p["duration_min_sec"], p["duration_max_sec"]
+    audit(ctx.db, ctx.org_id, "channel.preset", user_id=ctx.user_id, entity="channel", entity_id=ch.id,
+          detail={"preset": body.preset})
+    ctx.db.flush()
+    return _out(ctx, ch)
+
+
 @router.put("/{channel_id}/settings")
 def update_settings(channel_id: uuid.UUID, body: SettingsIn, ctx: Ctx = Depends(editor)):
     _get(ctx, channel_id)

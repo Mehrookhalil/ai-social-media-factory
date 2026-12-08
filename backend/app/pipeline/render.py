@@ -8,7 +8,7 @@ import random
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
 
 from ..providers.tts.engine import synthesize
 from . import frames
@@ -123,7 +123,10 @@ def _synth_pad(out: Path, duration: float, seed: int) -> Path:
     return out
 
 
-def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: VisualSource | None = None) -> RenderResult:
+def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: VisualSource | None = None,
+                 progress: Callable[[str, float], None] | None = None) -> RenderResult:
+    """progress(stage, fraction): stage is "voice", "drawing" (visuals) or "mixing"; fraction 0..1."""
+    progress = progress or (lambda stage, frac: None)
     t_start = time.monotonic()
     visuals = visuals or NoVisuals()
     workdir.mkdir(parents=True, exist_ok=True)
@@ -133,7 +136,7 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
     if not spec.scenes:
         raise MediaError("Script has no scenes")
     if spec.mode == "doodle":
-        return _render_doodle(spec, workdir, out_path, t_start)
+        return _render_doodle(spec, workdir, out_path, t_start, progress)
 
     # 1) narration per scene
     tts_t = time.monotonic()
@@ -143,6 +146,7 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
         d = synthesize(sc["narration"], spec.voice_id, wav, spec.speed)
         wavs.append(wav)
         durs.append(d + (END_PAD if i == len(spec.scenes) - 1 else SCENE_PAUSE))
+        progress("voice", (i + 1) / len(spec.scenes))
     tts_seconds = time.monotonic() - tts_t
 
     # 2) visuals per scene
@@ -193,6 +197,7 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
         if not done:  # no stock/AI visual available: animated branded motion background
             frames.render_kinetic(out, size, length, "", "", spec.language, colors, seed)
         scene_files.append(out)
+        progress("drawing", (i + 1) / n)
 
     # 3) subtitles (timed from real audio)
     cues: list[Cue] = []
@@ -218,6 +223,7 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
     elif spec.synth_music:
         music = _synth_pad(workdir / "pad.wav", total, spec.seed)
 
+    progress("mixing", 0.0)
     # 5) final composition: xfade chain + subtitles + logo + audio mix + loudness normalisation
     args: list[str] = []
     for f in scene_files:
@@ -280,17 +286,18 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
                         attributions=attributions, scene_durations=durs, clean_scenes=clean, chapters=chapters)
 
 
-def _render_doodle(spec: RenderSpec, workdir: Path, out_path: Path, t_start: float) -> RenderResult:
+def _render_doodle(spec: RenderSpec, workdir: Path, out_path: Path, t_start: float, progress) -> RenderResult:
     """Whiteboard explainer: one continuous hand-drawn frame stream + line-timed narration."""
     from . import doodle
 
     res = doodle.render_doodle(spec.scenes, spec.language, spec.aspect, spec.voice_id, spec.speed, workdir,
-                               spec.brand, spec.disclaimer, spec.seed)
+                               spec.brand, spec.disclaimer, spec.seed, progress=progress)
     music = None
     if spec.music_file and spec.music_file.exists():
         music = spec.music_file
     elif spec.synth_music:
         music = _synth_pad(workdir / "pad.wav", res.duration, spec.seed)
+    progress("mixing", 0.0)
     doodle.mux(res.video_only, res.narration, music, res.duration, out_path, encode_args(21))
     srt = out_path.with_suffix(".srt")
     write_srt(srt, res.cues)

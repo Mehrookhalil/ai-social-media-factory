@@ -165,3 +165,22 @@ def test_publish_job_retries_then_fails(monkeypatch, uid):
     with system_session() as s:
         j = s.get(PublishingJob, jid)
         assert j.external_url is None and j.published_at is None  # never marked published
+
+
+def test_facebook_long_landscape_video_goes_to_page_videos(tmp_path, monkeypatch):
+    sent = []
+
+    def post(url, **kw):
+        sent.append((url, kw.get("data", {}), sorted((kw.get("files") or {}).keys())))
+        return R(200, json={"id": "PV7"})
+    monkeypatch.setattr(meta.httpx, "post", post)
+    monkeypatch.setattr(meta.httpx, "get", lambda url, **kw: R(200, json={"status": {"video_status": "processing"}}))
+    c = ctx(tmp_path, "facebook")
+    c.aspect_ratio, c.duration = "16:9", 240
+    out = meta.publish_facebook(c)
+    assert out.status == "processing" and sent[0][0].endswith("/acc1/videos") and "graph-video" in sent[0][0]
+    assert sent[0][1]["title"] == "Title" and sent[0][2] == ["source"]
+    monkeypatch.setattr(meta.httpx, "get", lambda url, **kw: R(200, json={
+        "status": {"video_status": "ready"}, "permalink_url": "/bodyscribe/videos/PV7/"}))
+    out = meta.publish_facebook(c)   # second attempt only checks, never uploads twice
+    assert len(sent) == 1 and out.status == "published" and out.url.endswith("/videos/PV7/")
