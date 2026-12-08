@@ -195,7 +195,7 @@ def test_editing_whiteboard_scenes_keeps_their_lines(client):
 def run_batches():
     from app.workers.run import claim_task, finish_task, run_task
     for _ in range(20):
-        t = claim_task()
+        t = claim_task("light")
         if not t:
             return
         err = None

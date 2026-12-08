@@ -360,7 +360,7 @@ def queue_analysis(s: Session, org_id, acc: SocialAccount, channel_id=None, seed
                                                                               if x.strip()][:MAX_SEEDS])
     s.add(ins)
     s.flush()
-    s.add(Task(org_id=org_id, kind="channel_analysis", idempotency_key=f"insight:{ins.id}", max_attempts=1,
+    s.add(Task(org_id=org_id, kind="channel_analysis", idempotency_key=f"insight:{ins.id}", max_attempts=1, priority=1,
                payload={"insight_id": str(ins.id)}))
     return ins
 

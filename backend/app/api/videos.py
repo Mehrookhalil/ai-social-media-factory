@@ -86,7 +86,7 @@ def produce_video(body: ProduceIn, ctx: Ctx = Depends(editor)):
               target_duration_sec=(cs.duration_min_sec + cs.duration_max_sec) // 2)
     ctx.db.add(v)
     ctx.db.flush()
-    ctx.db.add(Task(org_id=ctx.org_id, kind="produce_video", idempotency_key=f"produce-manual:{v.id}", max_attempts=1,
+    ctx.db.add(Task(org_id=ctx.org_id, kind="produce_video", idempotency_key=f"produce-manual:{v.id}", max_attempts=1, priority=1,
                     payload={"channel_id": str(ch.id), "video_id": str(v.id)}))
     audit(ctx.db, ctx.org_id, "video.queue", user_id=ctx.user_id, entity="video", entity_id=v.id)
     return _video_out(ctx, v)
@@ -102,7 +102,7 @@ def retry_video(video_id: uuid.UUID, ctx: Ctx = Depends(editor)):
         if sc and sc.status == "needs_review":
             raise HTTPException(409, "The script is waiting for review. Approve or edit it first.")
     v.status, v.error, v.hold_reasons, v.progress = "queued", None, [], {}
-    ctx.db.add(Task(org_id=ctx.org_id, kind="produce_video", idempotency_key=f"produce-retry:{v.id}:{uuid.uuid4().hex[:6]}",
+    ctx.db.add(Task(org_id=ctx.org_id, kind="produce_video", idempotency_key=f"produce-retry:{v.id}:{uuid.uuid4().hex[:6]}", priority=1,
                     max_attempts=1, payload={"channel_id": str(v.channel_id), "video_id": str(v.id)}))
     return _video_out(ctx, v)
 

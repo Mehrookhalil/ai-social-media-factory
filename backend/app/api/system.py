@@ -10,8 +10,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from ..services import billing
+from ..services import billing, queue
 from ..core.config import get_settings
+from ..db.session import system_session
 from ..core.security import encrypt_secret, mask, decrypt_secret
 from ..db.models import (AIProvider, Analytics, ApiUsage, AuditLog, Channel, Notification, Organization,
                          PublishingJob, SocialAccount, SystemHeartbeat, Task, Video)
@@ -44,7 +45,8 @@ def _worker_status(ctx: Ctx) -> dict:
     if not hb:
         return {"online": False, "last_seen": None}
     age = (dt.datetime.now(dt.UTC) - hb.last_seen).total_seconds()
-    return {"online": age < max(180, get_settings().scheduler_tick_seconds * 3), "last_seen": hb.last_seen.isoformat()}
+    return {"online": age < max(180, get_settings().scheduler_tick_seconds * 3), "last_seen": hb.last_seen.isoformat(),
+            "busy": sorted(set((hb.info or {}).get("running", {}).values()))}
 
 
 # ------------------------------------------------------------------------------ dashboard
@@ -158,7 +160,7 @@ def analytics(platform: str | None = None, channel_id: uuid.UUID | None = None, 
 
 @router.post("/analytics/refresh")
 def refresh_analytics(ctx: Ctx = Depends(editor)):
-    t = Task(org_id=ctx.org_id, kind="collect_analytics", idempotency_key=f"analytics-manual:{uuid.uuid4().hex}",
+    t = Task(org_id=ctx.org_id, kind="collect_analytics", priority=1, idempotency_key=f"analytics-manual:{uuid.uuid4().hex}",
              max_attempts=1)
     ctx.db.add(t)
     return {"queued": True}
@@ -528,7 +530,48 @@ def run_now(body: RunIn, ctx: Ctx = Depends(editor)):
 
 @router.get("/tasks")
 def tasks(ctx: Ctx = Depends(get_ctx)):
-    return [row(t) for t in ctx.db.scalars(select(Task).order_by(Task.created_at.desc()).limit(100))]
+    """This workspace's background tasks, with each waiting task's place in the shared line."""
+    items = ctx.db.scalars(select(Task).order_by(Task.created_at.desc()).limit(100)).all()
+    pos: dict = {}
+    if any(t.status == "queued" for t in items):
+        with system_session() as s:          # the line is shared by all workspaces; only positions leave here
+            pos = {**queue.positions(s, "heavy"), **queue.positions(s, "light")}
+    now = dt.datetime.now(dt.UTC)
+    return [row(t, exclude={"payload", "locked_by"}, label=queue.LABELS.get(t.kind, t.kind), lane=queue.lane_of(t.kind),
+                position=pos.get(t.id), waiting_until=t.run_at.isoformat() if t.status == "queued" and t.run_at > now else None,
+                error=(t.last_error or "").split("\n")[0][:300] or None)
+            for t in items]
+
+
+def _task(ctx: Ctx, task_id: uuid.UUID) -> Task:
+    t = ctx.db.get(Task, task_id)
+    if not t:
+        raise HTTPException(404, "Task not found")
+    return t
+
+
+@router.post("/tasks/{task_id}/retry")
+def retry_task(task_id: uuid.UUID, ctx: Ctx = Depends(editor)):
+    t = _task(ctx, task_id)
+    if t.kind == "produce_video":
+        billing.check(ctx.db, ctx.org_id, "videos")
+    try:
+        queue.retry(t)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    audit(ctx.db, ctx.org_id, "task.retry", user_id=ctx.user_id, entity="task", entity_id=t.id)
+    return row(t, exclude={"payload", "locked_by"})
+
+
+@router.post("/tasks/{task_id}/cancel")
+def cancel_task(task_id: uuid.UUID, ctx: Ctx = Depends(editor)):
+    t = _task(ctx, task_id)
+    try:
+        queue.cancel(t)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    audit(ctx.db, ctx.org_id, "task.cancel", user_id=ctx.user_id, entity="task", entity_id=t.id)
+    return row(t, exclude={"payload", "locked_by"})
 
 
 @router.get("/health")
