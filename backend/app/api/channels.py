@@ -11,7 +11,10 @@ from ..services import billing
 from ..db.models import (Channel, ChannelSettings, ChannelSocialAccount, PublishingJob, SocialAccount, Video)
 from ..providers.tts.catalog import DEFAULT_VOICE_BY_LANG
 from ..services.common import audit, org_dir, rel
+from ..pipeline import templates as video_templates
 from ..services.niches import NICHES
+from ..services.platform import org_is_trusted
+from ..services.providers import get_provider_row
 from ..services.scheduling import DEFAULT_SCHEDULE
 from .deps import Ctx, editor, get_ctx
 from .serialize import row
@@ -150,6 +153,8 @@ def update_channel(channel_id: uuid.UUID, body: ChannelIn, ctx: Ctx = Depends(ed
     data["brand"] = {**(ch.brand or {}), **data["brand"]}  # keep logo_path
     for k, v in data.items():
         setattr(ch, k, v)
+    if video_templates.get(ch.video_template).get("mode") not in (None, ch.video_style):
+        ch.video_template = ""
     audit(ctx.db, ctx.org_id, "channel.update", user_id=ctx.user_id, entity="channel", entity_id=ch.id)
     ctx.db.flush()
     return _out(ctx, ch)
@@ -165,6 +170,8 @@ def update_style(channel_id: uuid.UUID, body: StyleIn, ctx: Ctx = Depends(editor
     matching cartoon thumbnail."""
     ch = _get(ctx, channel_id)
     ch.video_style = body.video_style
+    if video_templates.get(ch.video_template).get("mode") != body.video_style:
+        ch.video_template = ""  # a different engine than the template's: the template no longer applies
     cs = ctx.db.get(ChannelSettings, channel_id)
     if cs and body.video_style == "doodle":
         cs.thumbnail_template = "cartoon"
@@ -181,6 +188,44 @@ PRESETS = {
 }
 
 
+def _has_image_generator(ctx: Ctx) -> bool:
+    row = get_provider_row(ctx.db, ctx.org_id, "image", "local_sd")
+    return bool(row and row.enabled and org_is_trusted(ctx.db, ctx.org_id))
+
+
+@router.get("/templates/list")
+def list_templates(ctx: Ctx = Depends(get_ctx)):
+    """Reusable video templates (cinematic documentary, news style, podcast style, ...)."""
+    gen = _has_image_generator(ctx)
+    return [video_templates.public(k, gen) for k in video_templates.TEMPLATES]
+
+
+class TemplateIn(BaseModel):
+    template: str = Field(max_length=40)
+    keep_length: bool = False
+
+
+@router.put("/{channel_id}/template")
+def apply_template(channel_id: uuid.UUID, body: TemplateIn, ctx: Ctx = Depends(editor)):
+    """Switch a channel to a video template: engine, format, length, thumbnail and the template's look."""
+    ch = _get(ctx, channel_id)
+    if body.template not in video_templates.TEMPLATES:
+        raise HTTPException(404, "Unknown template")
+    ok, reason = video_templates.availability(body.template, _has_image_generator(ctx))
+    if not ok:
+        raise HTTPException(409, reason)
+    t = video_templates.TEMPLATES[body.template]
+    cs = ctx.db.get(ChannelSettings, channel_id)
+    ch.video_template, ch.video_style = body.template, t["mode"]
+    cs.aspect_ratio, cs.thumbnail_template = t["aspect"], t["thumbnail"]
+    if not body.keep_length:
+        cs.duration_min_sec, cs.duration_max_sec = t["duration"]
+    audit(ctx.db, ctx.org_id, "channel.template", user_id=ctx.user_id, entity="channel", entity_id=ch.id,
+          detail={"template": body.template})
+    ctx.db.flush()
+    return _out(ctx, ch)
+
+
 class PresetIn(BaseModel):
     preset: str = Field(pattern="^(pencil_sketch)$")
     keep_voice: bool = False
@@ -193,6 +238,7 @@ def apply_preset(channel_id: uuid.UUID, body: PresetIn, ctx: Ctx = Depends(edito
     p = PRESETS[body.preset]
     cs = ctx.db.get(ChannelSettings, channel_id)
     ch.video_style = p["video_style"]
+    ch.video_template = "health_explainer"
     if not body.keep_voice:
         ch.default_voice = {**(ch.default_voice or {}), "voice_id": p["voice_id"]}
     cs.aspect_ratio, cs.thumbnail_template = p["aspect_ratio"], p["thumbnail_template"]

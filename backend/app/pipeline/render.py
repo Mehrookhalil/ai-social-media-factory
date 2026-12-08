@@ -54,6 +54,8 @@ class RenderSpec:
     synth_music: bool = True        # generated pad when no track (copyright-free)
     seed: int = 0
     disclaimer: str = ""            # small footer text in the doodle style
+    template: dict = field(default_factory=dict)  # pipeline.templates entry (transitions, grade, effects)
+    watermark: str = ""             # e.g. the Free plan's "Made with ..." mark; empty = none
 
 
 @dataclass
@@ -105,6 +107,15 @@ def _gradient_scene(out: Path, size, length: float, colors, seed: int) -> None:
            "-vf", "vignette=PI/5,format=yuv420p", "-t", f"{length:.3f}", *encode_args(22), str(out))
 
 
+def _whoosh(out: Path) -> Path:
+    """Generated transition whoosh (filtered pink noise with a swept band; original, royalty-free)."""
+    if not out.exists():
+        ffmpeg("-f", "lavfi", "-i", "anoisesrc=d=0.6:c=pink:a=0.6:r=48000",
+               "-af", "highpass=f=300,lowpass=f=4000,afade=t=in:d=0.25,afade=t=out:st=0.25:d=0.35,volume=0.35",
+               "-ac", "2", str(out))
+    return out
+
+
 def _synth_pad(out: Path, duration: float, seed: int) -> Path:
     """Generated ambient chord pad (original, royalty-free). Chords change every 4s with click-free envelopes."""
     progressions = [[(220.0, 277.18, 329.63), (196.0, 246.94, 293.66), (174.61, 220.0, 261.63), (196.0, 246.94, 329.63)],
@@ -133,6 +144,9 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
     size = SIZES[spec.aspect]
     colors = brand_colors(spec.brand)
     rnd = random.Random(spec.seed)
+    tpl = spec.template or {}
+    xf = float(tpl.get("xfade", XFADE))
+    transitions = tpl.get("transitions") or TRANSITIONS
     if not spec.scenes:
         raise MediaError("Script has no scenes")
     if spec.mode == "doodle":
@@ -156,7 +170,7 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
     clean: list[Path] = []
     n = len(spec.scenes)
     for i, sc in enumerate(spec.scenes):
-        length = durs[i] + (XFADE if i < n - 1 else 0)
+        length = durs[i] + (xf if i < n - 1 else 0)
         out = workdir / f"scene_{i:03d}.mp4"
         query = sc.get("visual_query") or ""
         seed = spec.seed + i
@@ -212,7 +226,10 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
     total = t
     ass = workdir / "subs.ass"
     burn_subs = spec.subtitles and spec.mode != "animated"
-    write_ass(ass, size, cues if burn_subs else [], heads, spec.language, spec.subtitle_style, colors)
+    sub_style = {**(tpl.get("subtitle_style") or {}), **(spec.subtitle_style or {})}
+    write_ass(ass, size, cues if burn_subs else [], heads, spec.language, sub_style, colors,
+              lower_third=(spec.brand.get("name") or "") if tpl.get("lower_third") else "",
+              watermark=spec.watermark, total=total)
     srt = out_path.with_suffix(".srt")
     write_srt(srt, cues)
 
@@ -247,9 +264,18 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
     prev, offset = "s0", 0.0
     for i in range(1, n):
         offset += durs[i - 1]
-        tr = TRANSITIONS[rnd.randrange(len(TRANSITIONS))]
-        fg.append(f"[{prev}][s{i}]xfade=transition={tr}:duration={XFADE}:offset={offset:.3f}[x{i}]")
+        tr = transitions[rnd.randrange(len(transitions))]
+        fg.append(f"[{prev}][s{i}]xfade=transition={tr}:duration={xf}:offset={offset:.3f}[x{i}]")
         prev = f"x{i}"
+    # template look before the text layer, so captions stay crisp
+    if tpl.get("grade"):
+        fg.append(f"[{prev}]{tpl['grade']}[gr]")
+        prev = "gr"
+    if tpl.get("letterbox") and size[0] > size[1]:
+        bar = int(size[1] * 0.09)
+        fg.append(f"[{prev}]drawbox=x=0:y=0:w=iw:h={bar}:color=black:t=fill,"
+                  f"drawbox=x=0:y=ih-{bar}:w=iw:h={bar}:color=black:t=fill[lb]")
+        prev = "lb"
     ass_path = str(ass).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
     fg.append(f"[{prev}]ass='{ass_path}'[vs]")
     vlabel = "vs"
@@ -261,15 +287,40 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
     for i in range(n):
         fg.append(f"[{n + i}:a]aresample=48000,aformat=channel_layouts=mono,apad=whole_dur={durs[i]:.3f}[a{i}]")
     fg.append("".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1,aformat=channel_layouts=stereo[narr]")
+    if tpl.get("waveform"):
+        ww, wh = int(size[0] * 0.8), int(size[1] * 0.16)
+        fg.append("[narr]asplit=2[narrw][wvsrc]")
+        fg.append(f"[wvsrc]showwaves=s={ww}x{wh}:mode=cline:rate={FPS}:colors=white@0.85,format=rgba[wv]")
+        fg.append(f"[{vlabel}][wv]overlay=(W-w)/2:H-h-{int(size[1] * 0.2)}:shortest=1[vw]")
+        vlabel = "vw"
+        nl = "narrw"
+    else:
+        nl = "narr"
+    if tpl.get("sfx") and n > 1:
+        whoosh = _whoosh(workdir / "whoosh.wav")
+        args += ["-i", str(whoosh)]
+        w_idx = idx
+        idx += 1
+        offs, acc = [], 0.0
+        for i in range(1, n):
+            acc += durs[i - 1]
+            offs.append(max(0.0, acc - 0.3))
+        fg.append(f"[{w_idx}:a]aresample=48000,aformat=channel_layouts=stereo,asplit={len(offs)}"
+                  + "".join(f"[w{k}]" for k in range(len(offs))))
+        for k, o in enumerate(offs):
+            fg.append(f"[w{k}]adelay={int(o * 1000)}|{int(o * 1000)}[wd{k}]")
+        fg.append(f"[{nl}]" + "".join(f"[wd{k}]" for k in range(len(offs)))
+                  + f"amix=inputs={len(offs) + 1}:duration=first:normalize=0[narrs]")
+        nl = "narrs"
     if music:
-        fg.append("[narr]asplit=2[narr1][narr2]")
-        fg.append(f"[{music_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.35,"
+        fg.append(f"[{nl}]asplit=2[narr1][narr2]")
+        fg.append(f"[{music_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={float(tpl.get('music_volume', 0.35)):.2f},"
                   f"atrim=0:{total:.3f},afade=t=in:d=1,afade=t=out:st={max(0, total - 1.5):.3f}:d=1.5[mus]")
         fg.append("[mus][narr2]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[duck]")
         fg.append("[narr1][duck]amix=inputs=2:duration=first:normalize=0[mix]")
         alabel = "mix"
     else:
-        alabel = "narr"
+        alabel = nl
     fg.append(f"[{alabel}]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aout]")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg(*args, "-filter_complex", ";".join(fg), "-map", f"[{vlabel}]", "-map", "[aout]",
@@ -291,7 +342,7 @@ def _render_doodle(spec: RenderSpec, workdir: Path, out_path: Path, t_start: flo
     from . import doodle
 
     res = doodle.render_doodle(spec.scenes, spec.language, spec.aspect, spec.voice_id, spec.speed, workdir,
-                               spec.brand, spec.disclaimer, spec.seed, progress=progress)
+                               spec.brand, spec.disclaimer, spec.seed, progress=progress, watermark=spec.watermark)
     music = None
     if spec.music_file and spec.music_file.exists():
         music = spec.music_file

@@ -13,13 +13,14 @@ from ..db.models import (Channel, ChannelSettings, ContentTopic, Organization, S
 from ..db.session import system_session
 from ..core.config import get_settings
 from ..providers.tts.engine import TTSError, natural_voice_exists, pick_voice
-from ..services import content
+from ..services import billing, content
 from ..services.common import abs_path, notify, org_dir, org_settings, record_usage, rel
 from ..services.scheduling import schedule_video
 from ..services.progress import Progress
 from ..services.visuals import DBVisualSource
 from .media import MediaError
-from .quality import check_video
+from .quality import check_captions, check_package, check_video
+from . import templates as video_templates
 from .render import RenderSpec, render_video
 from .thumbnails import KINDS, alternate_visuals, extract_frame, pick_visual, render_cartoon_thumbnail, render_thumbnail
 
@@ -172,7 +173,9 @@ def render_and_package(video_id, progress=None) -> None:
                           subtitles=cs.subtitles_enabled, subtitle_style=cs.subtitle_style or {},
                           music_file=tracks[seed % len(tracks)] if tracks else None,
                           synth_music=cs.music_enabled and not tracks, seed=seed,
-                          disclaimer=_footer_disclaimer(cs.disclaimer, ch.niche))
+                          disclaimer=_footer_disclaimer(cs.disclaimer, ch.niche),
+                          template=video_templates.get(ch.video_template),
+                          watermark=f"Made with {get_settings().app_name}" if billing.needs_watermark(s, org.id) else "")
         org_id, channel_id = org.id, ch.id
 
     out_dir = org_dir(org_id, "videos", str(channel_id))
@@ -247,6 +250,13 @@ def finalize(video_id, progress=None) -> str:
         sc = s.get(Script, v.script_id)
         content.build_metadata(s, org, ch, cs, sc, v)
         qc = check_video(abs_path(v.file_path), v.aspect_ratio, cs.duration_min_sec, cs.duration_max_sec)
+        cap_err, cap_warn = check_captions(abs_path(v.subtitle_path) if v.subtitle_path else None, qc["duration"])
+        thumbs = [abs_path(t.file_path) for t in s.scalars(select(Thumbnail).where(Thumbnail.video_id == v.id))]
+        # whiteboard scripts are re-grouped into scenes by the renderer, so only stock/animated are counted
+        rendered = (v.meta or {}).get("chapters") or [] if ch.video_style != "doodle" else []
+        qc["errors"] += cap_err + check_package(thumbs, len(sc.scenes or []), rendered)
+        qc["warnings"] += cap_warn
+        qc["passed"] = not qc["errors"]
         v.qc = qc
         v.width, v.height = qc["width"], qc["height"]
         vv = v.voice or {}

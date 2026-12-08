@@ -57,17 +57,30 @@ def check_video(path: Path, aspect: str, min_sec: float, max_sec: float) -> dict
     if duration and black_total / duration > 0.3:
         errors.append(f"{black_total:.1f}s of black frames")
 
-    loud = _run_filter(path, af="ebur128=framelog=quiet")
+    loud = _run_filter(path, af="ebur128=framelog=quiet:peak=true")
     m = re.search(r"Integrated loudness:\s+I:\s+(-?[\d.]+)\s+LUFS", loud)
     lufs = float(m.group(1)) if m else None
     if lufs is None or lufs < -30:
         errors.append("Audio is silent or far too quiet")
     elif not -20 <= lufs <= -9:
         warnings.append(f"Loudness {lufs} LUFS outside the -20..-9 range")
+    pm = re.search(r"True peak:\s+Peak:\s+(-?[\d.]+|-inf)\s+dBFS", loud)
+    peak = float(pm.group(1)) if pm and pm.group(1) != "-inf" else None
+    if peak is not None and peak > 0.0:
+        errors.append(f"Audio clipping (true peak {peak:+.1f} dBFS)")
+    elif peak is not None and peak > -0.5:
+        warnings.append(f"Audio peaks close to clipping ({peak:+.1f} dBFS)")
     sil = _run_filter(path, af="silencedetect=n=-45dB:d=2.5")
-    long_silences = len(re.findall(r"silence_end", sil))
-    if long_silences:
-        warnings.append(f"{long_silences} silent gap(s) longer than 2.5s")
+    gaps = [float(x) for x in re.findall(r"silence_duration:\s*([\d.]+)", sil)]
+    long_gaps = [g for g in gaps if g > 4.0]
+    if long_gaps:
+        errors.append(f"{len(long_gaps)} silent section(s), the longest {max(long_gaps):.1f}s")
+    elif gaps:
+        warnings.append(f"{len(gaps)} silent gap(s) longer than 2.5s")
+    frz = _run_filter(path, vf="freezedetect=n=0.002:d=10")
+    frozen = [float(x) for x in re.findall(r"freeze_duration:\s*([\d.]+)", frz)]
+    if frozen:
+        warnings.append(f"Picture does not move for {max(frozen):.0f}s in {len(frozen)} place(s)")
 
     eligible = {}
     for platform, rule in PLATFORM_RULES.items():
@@ -80,5 +93,55 @@ def check_video(path: Path, aspect: str, min_sec: float, max_sec: float) -> dict
             reasons.append(f"needs {rule['aspect']}")
         eligible[platform] = {"ok": not reasons, "reasons": reasons}
     return {"passed": not errors, "errors": errors, "warnings": warnings, "duration": round(duration, 2),
-            "width": w, "height": h, "size_bytes": size_b, "loudness_lufs": lufs, "black_seconds": round(black_total, 2),
-            "platforms": eligible}
+            "width": w, "height": h, "size_bytes": size_b, "loudness_lufs": lufs, "true_peak_dbfs": peak,
+            "black_seconds": round(black_total, 2), "platforms": eligible}
+
+
+_SRT_TIME = re.compile(r"(\d+):(\d+):(\d+),(\d+)\s*-->\s*(\d+):(\d+):(\d+),(\d+)")
+
+
+def parse_srt(text: str) -> list[tuple[float, float, str]]:
+    cues = []
+    for block in re.split(r"\n\s*\n", text.strip()):
+        lines = block.strip().splitlines()
+        for i, ln in enumerate(lines):
+            m = _SRT_TIME.search(ln)
+            if m:
+                g = [int(x) for x in m.groups()]
+                start = g[0] * 3600 + g[1] * 60 + g[2] + g[3] / 1000
+                end = g[4] * 3600 + g[5] * 60 + g[6] + g[7] / 1000
+                cues.append((start, end, " ".join(lines[i + 1:]).strip()))
+                break
+    return cues
+
+
+def check_captions(srt_path: Path | None, duration: float) -> tuple[list[str], list[str]]:
+    """Captions exist, are in order, are not empty and stay inside the video."""
+    errors, warnings = [], []
+    if not srt_path or not srt_path.exists():
+        return ["Caption file is missing"], []
+    cues = parse_srt(srt_path.read_text(encoding="utf-8", errors="replace"))
+    if not cues:
+        return ["Captions are empty"], []
+    bad = sum(1 for st, en, tx in cues if en <= st or not tx)
+    out_of_order = sum(1 for a, b in zip(cues, cues[1:]) if b[0] < a[0] - 0.01)
+    if bad:
+        errors.append(f"{bad} caption(s) with no text or no duration")
+    if out_of_order:
+        errors.append(f"{out_of_order} caption(s) out of order")
+    if cues[-1][1] > duration + 1.0:
+        errors.append(f"Captions run {cues[-1][1] - duration:.1f}s past the end of the video")
+    covered = sum(min(en, duration) - st for st, en, _ in cues if st < duration)
+    if duration and covered / duration < 0.4:
+        warnings.append(f"Captions cover only {100 * covered / duration:.0f}% of the video")
+    return errors, warnings
+
+
+def check_package(thumbnail_files: list[Path], scene_count: int, rendered: list[dict]) -> list[str]:
+    """Everything that must exist around the video: a thumbnail and every scene of the script."""
+    errors = []
+    if not any(p.exists() and p.stat().st_size > 1000 for p in thumbnail_files):
+        errors.append("No thumbnail was produced")
+    if rendered and len(rendered) < scene_count:
+        errors.append(f"Only {len(rendered)} of {scene_count} scenes were rendered")
+    return errors

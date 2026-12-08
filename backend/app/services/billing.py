@@ -108,6 +108,13 @@ def has_feature(s: Session, org_id, feature: str) -> bool:
     return bool((plan_of(s, org_id).limits or {}).get(feature))
 
 
+def needs_watermark(s: Session, org_id) -> bool:
+    """The plan's "watermark" flag is a restriction, so the platform owner's workspace never gets it."""
+    if unlimited(s, org_id):
+        return False
+    return bool((plan_of(s, org_id).limits or {}).get("watermark"))
+
+
 def require_feature(s: Session, org_id, feature: str) -> None:
     if not has_feature(s, org_id, feature):
         raise QuotaExceeded(f"{FEATURES.get(feature, feature)} is not included in your plan. "
