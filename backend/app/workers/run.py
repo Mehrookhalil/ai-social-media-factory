@@ -21,6 +21,7 @@ from ..core.config import get_settings
 from ..db.models import Organization, SystemHeartbeat, Task
 from ..db.session import system_session
 from ..pipeline.produce import produce
+from ..services import channel_insights
 from ..services.analytics import collect_for_org
 from ..services.common import notify, org_settings
 from ..services.publishing import claim_due_jobs, publish_job
@@ -63,7 +64,8 @@ def claim_task() -> Task | None:
                        "and locked_at < now() - interval '3 hours'"))
         q = (select(Task).join(Organization, Organization.id == Task.org_id)
              .where(Task.status == "queued", Task.run_at <= dt.datetime.now(dt.UTC),
-                    or_(Organization.automation_paused.is_(False), Task.kind == "collect_analytics"))
+                    or_(Organization.automation_paused.is_(False),
+                        Task.kind.in_(("collect_analytics", "channel_analysis"))))
              .order_by(Task.run_at).limit(1).with_for_update(skip_locked=True, of=Task))
         t = s.scalar(q)
         if not t:
@@ -82,6 +84,14 @@ def run_task(t: Task) -> None:
                 dt.date.fromisoformat(p["production_date"]) if p.get("production_date") else None,
                 p.get("slot_index"), script_id=uuid.UUID(p["script_id"]) if p.get("script_id") else None,
                 video_id=uuid.UUID(p["video_id"]) if p.get("video_id") else None)
+    elif t.kind == "channel_analysis":
+        iid = uuid.UUID(p["insight_id"])
+        try:
+            with system_session() as s:
+                channel_insights.run_analysis(s, iid)
+        except Exception as exc:
+            channel_insights.mark_failed(iid, f"Unexpected error: {exc}")
+            raise
     elif t.kind == "collect_analytics":
         with system_session() as s:
             res = collect_for_org(s, t.org_id)
