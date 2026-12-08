@@ -335,7 +335,9 @@ def get_file(path: str, ctx: Ctx = Depends(get_ctx)):
     p = abs_path(path)
     if not p.exists():
         raise HTTPException(404, "File missing")
-    return FileResponse(p)
+    # User files are served from the site's own address: never let one run as a web page.
+    return FileResponse(p, headers={"Content-Security-Policy": "default-src 'none'; media-src 'self'; sandbox",
+                                    "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/videos/{video_id}/export")

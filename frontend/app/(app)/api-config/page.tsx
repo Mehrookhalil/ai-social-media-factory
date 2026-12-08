@@ -38,9 +38,10 @@ const GUIDE: Record<string, { title: string; idLabel: string; secretLabel: strin
 
 export default function ApiConfigPage() {
   const { data, error, loading, reload } = useApi<Record<string, any>>("/platform-config");
+  const editable = Object.values(data || {}).some((c: any) => c?.editable);
   return (
     <>
-      <PageHeader title="API Configuration" subtitle="Your own developer app credentials for each platform. All three are free to create; secrets are encrypted on the server." />
+      <PageHeader title="API Configuration" subtitle={editable ? "Platform-wide developer apps. Every workspace on this platform connects its own accounts through these apps; secrets are encrypted on the server." : "Publishing apps are set up by the platform administrator. You connect your own accounts on the Social Accounts page."} />
       <ErrorBox error={error} />
       <EmailCard />
       {loading && !data ? <Spinner /> : <div className="grid gap-6 xl:grid-cols-3">{Object.entries(GUIDE).map(([k, g]) => data?.[k] && <PlatformCard key={k} name={k} g={g} c={data[k]} onSaved={reload} />)}</div>}
@@ -53,9 +54,17 @@ function PlatformCard({ name, g, c, onSaved }: { name: string; g: (typeof GUIDE)
   const [secret, setSecret] = useState("");
   const { busy, run } = useAction();
   const toast = useToast();
-  const configured = (c.client_id && c.has_secret) || c.from_env;
+  const configured = c.configured;
+  const badge = configured ? <Badge color="green">ready</Badge> : <Badge color="amber">not set up yet</Badge>;
+  if (!c.editable) {
+    return (
+      <Card title={<span className="flex items-center gap-2">{g.title}{badge}</span>}>
+        <p className="text-sm text-mute">{configured ? "You can connect your accounts for this platform on the Social Accounts page." : "The platform administrator has not set up this platform yet, so accounts cannot be connected for now."}</p>
+      </Card>
+    );
+  }
   return (
-    <Card title={<span className="flex items-center gap-2">{g.title}{configured ? <Badge color="green">configured</Badge> : <Badge color="amber">not configured</Badge>}</span>}>
+    <Card title={<span className="flex items-center gap-2">{g.title}{badge}</span>}>
       <ol className="mb-4 list-decimal space-y-1 pl-5 text-sm text-mute">{g.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
       <div className="mb-4 flex flex-wrap gap-3 text-sm">{g.links.map(([l, u]) => <a key={u} href={u} target="_blank" rel="noreferrer" className="text-brand underline">{l}</a>)}</div>
       <div className="space-y-3">
@@ -63,7 +72,7 @@ function PlatformCard({ name, g, c, onSaved }: { name: string; g: (typeof GUIDE)
           <div className="flex gap-2"><input readOnly className="input font-mono text-xs" value={c.redirect_uri} />
             <button className="btn btn-ghost" onClick={() => { navigator.clipboard.writeText(c.redirect_uri); toast("Copied"); }}><Copy className="h-4 w-4" /></button></div>
         </Field>
-        {c.from_env && <p className="text-xs text-mute">Credentials are also set in the server .env file; values saved here take priority.</p>}
+        {c.from_env && <p className="text-xs text-mute">Credentials are also set in the server .env file; values saved here take priority once both fields are filled.</p>}
         <Field label={g.idLabel}><input className="input" value={id} onChange={(e) => setId(e.target.value)} /></Field>
         <Field label={g.secretLabel} hint={c.has_secret ? "Stored encrypted. Leave blank to keep." : undefined}><input type="password" autoComplete="off" className="input" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>
         <button className="btn btn-primary" disabled={busy === "s"} onClick={async () => { if (await run("s", () => api.put(`/platform-config/${name}`, { client_id: id, ...(secret && { client_secret: secret }) }), "Saved")) { setSecret(""); onSaved(); } }}>

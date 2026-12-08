@@ -258,6 +258,12 @@ def test_meta_connect_requests_only_scopes_for_target(client):
     """Facebook connect must not ask for Instagram scopes (Meta rejects them unless the app has the
     Instagram use case) or the retired read_insights permission."""
     import urllib.parse as up
+    from sqlalchemy import update
+    from app.db.models import User
+    from app.db.session import system_session
+    with system_session() as s:  # platform app keys are platform-wide: only the platform administrator sets them
+        s.execute(update(User).where(User.email == client.get("/api/auth/me").json()["email"])
+                  .values(is_superadmin=True))
     r = client.put("/api/platform-config/meta", json={"client_id": "123", "client_secret": "s"}, headers=H)
     assert r.status_code == 200, r.text
 

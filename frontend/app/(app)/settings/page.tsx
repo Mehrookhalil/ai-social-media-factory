@@ -54,7 +54,7 @@ export default function SettingsPage() {
             <li><Ok ok={h.ollama.ok} /> Ollama {h.ollama.ok ? `(${h.ollama.models.join(", ") || "no models pulled"})` : <span className="text-xs text-red-500">{h.ollama.error}</span>}</li>
             <li><Ok ok={!h.kill_switch} /> Global kill switch {h.kill_switch ? "ON (GLOBAL_KILL_SWITCH in .env)" : "off"}</li>
             <li><Ok ok={!h.automation_paused} /> Automation {h.automation_paused ? "paused" : "active"}</li>
-            <li className="text-xs text-mute">Storage: {h.storage_dir} · {fmtBytes(h.disk_free_bytes)} free</li>
+            {h.storage_dir && <li className="text-xs text-mute">Storage: {h.storage_dir} · {fmtBytes(h.disk_free_bytes)} free</li>}
           </ul>}
         </Card>
 

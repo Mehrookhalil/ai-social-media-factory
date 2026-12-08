@@ -55,7 +55,9 @@ def get_llm(s: Session, org: Organization, preferred: str | None = None) -> LLMP
         row = row or AIProvider(name="ollama", kind="llm", config={})
     if name == "ollama":
         cfg = row.config or {}
-        return OllamaProvider(cfg.get("url") or get_settings().ollama_url,
+        from .platform import org_is_trusted
+        url = cfg.get("url") if org_is_trusted(s, org.id) else None  # customers use the platform's server
+        return OllamaProvider(url or get_settings().ollama_url,
                               cfg.get("model") or get_settings().ollama_model,
                               float(cfg.get("temperature", 0.8)))
     if name == "claude":
