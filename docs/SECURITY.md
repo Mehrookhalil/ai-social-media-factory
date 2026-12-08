@@ -6,7 +6,7 @@
   creates random keys with file mode 600.
 - **Authentication.** bcrypt password hashes; a signed JWT in an httpOnly, SameSite=Strict cookie
   (`COOKIE_SECURE=true` behind HTTPS). Every state-changing request must carry the `X-Factory-Client`
-  header (CSRF protection). Login is rate-limited. Roles: owner, admin, editor, viewer.
+  header (CSRF protection). Login is rate-limited. Workspace roles: owner > admin > publisher > editor > analyst (publish, approve and schedule need publisher; team, settings and social accounts need admin). "Sign out everywhere" and password changes end older sessions. Invitations store only a hash of the link token and expire after 7 days. Account deletion removes workspaces where the person is the only member, revoking their social accounts first.
 - **Tenant isolation.** Every request runs in a transaction that switches to the restricted `factory_app`
   database role and sets the organization id; Postgres row-level security policies then allow only that
   organization's rows, even if application code had a bug. Files are stored under `storage/orgs/<org>/`

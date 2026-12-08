@@ -50,7 +50,7 @@ export default function AccountsPage() {
           <Card key={c.key}>
             <div className="font-semibold">{c.label}</div>
             <div className="mb-3 text-xs text-mute">{c.note}</div>
-            <button className="btn btn-primary" disabled={me?.role === "editor" || me?.role === "viewer"} onClick={() => connect(c.key)}>
+            <button className="btn btn-primary" disabled={!["owner", "admin"].includes(me?.role || "")} onClick={() => connect(c.key)}>
               <ExternalLink className="h-4 w-4" />Connect
             </button>
           </Card>

@@ -13,7 +13,7 @@ from ..providers.publishers.base import PublishError
 from ..services.oauth import OAuthError, refresh_if_needed
 from ..services.publishing import confirm_manual, retry_job
 from ..services.scheduling import history
-from .deps import Ctx, editor, get_ctx
+from .deps import Ctx, get_ctx, publisher
 from .serialize import row
 
 router = APIRouter(prefix="/publishing", tags=["publishing"])
@@ -59,7 +59,7 @@ def job_history(job_id: uuid.UUID, ctx: Ctx = Depends(get_ctx)):
 
 
 @router.post("/jobs/{job_id}/retry")
-def retry(job_id: uuid.UUID, ctx: Ctx = Depends(editor)):
+def retry(job_id: uuid.UUID, ctx: Ctx = Depends(publisher)):
     j = _job(ctx, job_id)
     try:
         retry_job(ctx.db, j)
@@ -69,7 +69,7 @@ def retry(job_id: uuid.UUID, ctx: Ctx = Depends(editor)):
 
 
 @router.post("/jobs/{job_id}/cancel")
-def cancel(job_id: uuid.UUID, ctx: Ctx = Depends(editor)):
+def cancel(job_id: uuid.UUID, ctx: Ctx = Depends(publisher)):
     j = _job(ctx, job_id)
     if j.status in ("published", "processing"):
         raise HTTPException(409, f"Job is {j.status}")
@@ -83,7 +83,7 @@ class RescheduleIn(BaseModel):
 
 
 @router.post("/jobs/{job_id}/reschedule")
-def reschedule(job_id: uuid.UUID, body: RescheduleIn, ctx: Ctx = Depends(editor)):
+def reschedule(job_id: uuid.UUID, body: RescheduleIn, ctx: Ctx = Depends(publisher)):
     j = _job(ctx, job_id)
     if j.status not in ("scheduled", "held", "awaiting_manual", "failed"):
         raise HTTPException(409, f"Job is {j.status}")
@@ -99,7 +99,7 @@ class ManualIn(BaseModel):
 
 
 @router.post("/jobs/{job_id}/manual-published")
-def manual_published(job_id: uuid.UUID, body: ManualIn, ctx: Ctx = Depends(editor)):
+def manual_published(job_id: uuid.UUID, body: ManualIn, ctx: Ctx = Depends(publisher)):
     j = _job(ctx, job_id)
     if j.status == "published":
         raise HTTPException(409, "Already published")
@@ -127,7 +127,7 @@ class ConfirmIn(BaseModel):
 
 
 @router.post("/jobs/{job_id}/confirm")
-def confirm(job_id: uuid.UUID, body: ConfirmIn, ctx: Ctx = Depends(editor)):
+def confirm(job_id: uuid.UUID, body: ConfirmIn, ctx: Ctx = Depends(publisher)):
     j = _job(ctx, job_id)
     if not body.consent:
         raise HTTPException(422, "You must agree to TikTok's Music Usage Confirmation to post")

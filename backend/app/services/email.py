@@ -180,6 +180,25 @@ def already_registered_email(first_name: str, login_link: str, reset_link: str) 
     return subject, text, body
 
 
+ROLE_LABELS = {"owner": "Owner", "admin": "Administrator", "publisher": "Publisher", "editor": "Editor",
+               "analyst": "Analyst"}
+
+
+def invitation_email(inviter: str, workspace: str, role: str, link: str, days: int) -> tuple[str, str, str]:
+    app_name = get_settings().app_name
+    label = ROLE_LABELS.get(role, role)
+    subject = f"{inviter} invited you to {workspace} on {app_name}"
+    text = (f"Hi,\n\n{inviter} invited you to join the workspace \"{workspace}\" on {app_name} as {label}.\n"
+            f"Accept the invitation: {link}\n\nThe link works for {days} days. "
+            "If you were not expecting this, you can ignore this email.\n")
+    body = _layout(f"Join {workspace}",
+                   f"{html.escape(inviter)} invited you to join the workspace <b>{html.escape(workspace)}</b> "
+                   f"as <b>{html.escape(label)}</b>.",
+                   None, ("Accept invitation", link),
+                   f"The link works for {days} days. If you were not expecting this, you can ignore this email.")
+    return subject, text, body
+
+
 def smtp_test_email() -> tuple[str, str, str]:
     subject = f"{get_settings().app_name}: test email"
     text = "Your outgoing email works. Sign-up codes and password resets will be sent from this address.\n"
