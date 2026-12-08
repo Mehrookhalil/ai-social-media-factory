@@ -473,3 +473,81 @@ class SystemSetting(Base):
     value: Mapped[dict] = _jsonb()
     secret_enc: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[dt.datetime] = _updated()
+
+
+# ------------------------------------------------------------------------------------------- billing (0012)
+class Plan(Base):
+    __tablename__ = "plans"
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    price_monthly: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    price_yearly: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    currency: Mapped[str] = mapped_column(Text, nullable=False, server_default="SAR")
+    trial_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    limits: Mapped[dict] = _jsonb()
+    features: Mapped[list] = _jsonb("[]")
+    is_public: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    sort: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    updated_at: Mapped[dt.datetime] = _updated()
+
+
+class Subscription(Base):
+    __tablename__ = "subscriptions"
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"),
+                                              primary_key=True)
+    plan_id: Mapped[str] = mapped_column(Text, ForeignKey("plans.id"), nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="active")
+    billing_period: Mapped[str] = mapped_column(Text, nullable=False, server_default="monthly")
+    current_period_start: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                             server_default=func.now())
+    current_period_end: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    pending_plan_id: Mapped[str | None] = mapped_column(Text, ForeignKey("plans.id"))
+    trial_used: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    provider: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = _created()
+    updated_at: Mapped[dt.datetime] = _updated()
+
+
+class UsageCounter(Base):
+    __tablename__ = "usage_counters"
+    org_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"),
+                                              primary_key=True)
+    period: Mapped[str] = mapped_column(Text, primary_key=True)
+    metric: Mapped[str] = mapped_column(Text, primary_key=True)
+    used: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    org_id: Mapped[uuid.UUID] = _org_fk()
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    provider_ref: Mapped[str | None] = mapped_column(Text)
+    pay_url: Mapped[str | None] = mapped_column(Text)
+    plan_id: Mapped[str | None] = mapped_column(Text, ForeignKey("plans.id"))
+    billing_period: Mapped[str | None] = mapped_column(Text)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    discount: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    currency: Mapped[str] = mapped_column(Text, nullable=False, server_default="SAR")
+    coupon_code: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    invoice_number: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    paid_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[dt.datetime] = _created()
+    updated_at: Mapped[dt.datetime] = _updated()
+
+
+class Coupon(Base):
+    __tablename__ = "coupons"
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    percent_off: Mapped[int | None] = mapped_column(Integer)
+    amount_off: Mapped[int | None] = mapped_column(Integer)
+    plan_ids: Mapped[list] = _jsonb("[]")
+    max_redemptions: Mapped[int | None] = mapped_column(Integer)
+    redeemed: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    valid_until: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    created_at: Mapped[dt.datetime] = _created()

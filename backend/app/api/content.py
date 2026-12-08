@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from ..services import billing
 from ..db.models import Channel, ChannelSettings, ContentTopic, Organization, Script
 from ..services import content as svc
 from ..services import content_checks as cc
@@ -49,7 +50,9 @@ class GenTopicsIn(BaseModel):
 def generate_topics(body: GenTopicsIn, ctx: Ctx = Depends(editor)):
     ch, cs = _channel(ctx, body.channel_id)
     org = ctx.db.get(Organization, ctx.org_id)
+    billing.check(ctx.db, ctx.org_id, "ai_generations")
     topics = _wrap(lambda: svc.generate_topics(ctx.db, org, ch, cs, body.count))
+    billing.consume(ctx.db, ctx.org_id, "ai_generations")
     return [row(t) for t in topics]
 
 
@@ -107,7 +110,10 @@ def generate_script(body: GenScriptIn, ctx: Ctx = Depends(editor)):
         raise HTTPException(404, "Topic not found")
     ch, cs = _channel(ctx, topic.channel_id)
     org = ctx.db.get(Organization, ctx.org_id)
-    return row(_wrap(lambda: svc.generate_script(ctx.db, org, ch, cs, topic)))
+    billing.check(ctx.db, ctx.org_id, "ai_generations")
+    script = _wrap(lambda: svc.generate_script(ctx.db, org, ch, cs, topic))
+    billing.consume(ctx.db, ctx.org_id, "ai_generations")
+    return row(script)
 
 
 class SceneIn(BaseModel):

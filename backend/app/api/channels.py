@@ -7,6 +7,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 
+from ..services import billing
 from ..db.models import (Channel, ChannelSettings, ChannelSocialAccount, PublishingJob, SocialAccount, Video)
 from ..providers.tts.catalog import DEFAULT_VOICE_BY_LANG
 from ..services.common import audit, org_dir, rel
@@ -119,6 +120,7 @@ def list_channels(ctx: Ctx = Depends(get_ctx)):
 
 @router.post("")
 def create_channel(body: ChannelIn, ctx: Ctx = Depends(editor)):
+    billing.check(ctx.db, ctx.org_id, "channels")
     if ctx.db.scalar(select(Channel.id).where(Channel.name == body.name)):
         raise HTTPException(409, "A channel with this name already exists")
     data = body.model_dump()

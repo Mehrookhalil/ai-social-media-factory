@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
   Bell, BarChart3, CalendarDays, CheckCircle2, Cpu, Factory, Film, Image as ImageIcon, KeyRound, LayoutDashboard,
-  ListOrdered, LogOut, Menu, Moon, OctagonX, Play, Settings, Share2, Sparkles, Sun, Telescope, Tv, Users, Wallet,
+  CreditCard, ListOrdered, LogOut, Menu, Moon, OctagonX, Play, Settings, Share2, Sparkles, Sun, Telescope, Tv, Users, Wallet,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Spinner, useToast } from "@/components/ui";
@@ -19,7 +19,7 @@ const NAV = [
   ["/queue", "Publishing Queue", ListOrdered], ["/published", "Published Videos", CheckCircle2],
   ["/analytics", "Analytics", BarChart3], ["/providers", "AI Provider Settings", Cpu],
   ["/api-config", "API Configuration", KeyRound], ["/budget", "Budget Management", Wallet],
-  ["/notifications", "Notifications", Bell], ["/team", "Team", Users], ["/settings", "System Settings", Settings],
+  ["/notifications", "Notifications", Bell], ["/team", "Team", Users], ["/billing", "Billing", CreditCard], ["/settings", "System Settings", Settings],
 ] as const;
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {

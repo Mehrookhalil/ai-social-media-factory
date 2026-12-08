@@ -50,6 +50,9 @@ def history(s: Session, job: PublishingJob, event: str, **detail) -> None:
 def schedule_video(s: Session, org: Organization, video: Video, now: dt.datetime | None = None) -> list[PublishingJob]:
     """Create one publishing job per platform account linked to the video's channel (idempotent)."""
     now = now or dt.datetime.now(dt.UTC)
+    from .billing import has_feature
+    if not has_feature(s, org.id, "scheduled_publishing"):
+        return []  # plan without scheduled publishing: the video waits for Post now / manual export
     cs = s.get(ChannelSettings, video.channel_id)
     eligible = (video.qc or {}).get("platforms", {})
     links = s.execute(select(SocialAccount).join(ChannelSocialAccount,
@@ -128,7 +131,9 @@ def plan_production(s: Session, org: Organization, now: dt.datetime | None = Non
     today = org_today(org, now)
     remaining_day = int(st["daily_video_limit"]) - videos_counted(s, org, today) - _queued_count(s, org, today)
     remaining_month = int(st["monthly_video_limit"]) - month_video_count(s, org, today)
-    budget = min(remaining_day, remaining_month)
+    from .billing import videos_remaining_for_scheduler
+    budget = min(remaining_day, remaining_month,
+                 videos_remaining_for_scheduler(s, org, _queued_count(s, org, today)))  # plan quota
     q = select(Channel).where(Channel.org_id == org.id, Channel.is_active.is_(True), Channel.daily_target > 0)
     if channel_id:
         q = q.where(Channel.id == channel_id)

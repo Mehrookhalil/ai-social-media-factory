@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy import select
 
+from ..services import billing
 from ..db.models import Channel, PublishingHistory, PublishingJob, SocialAccount, Video
 from ..providers.publishers import tiktok
 from ..providers.publishers.base import PublishError
@@ -84,6 +85,7 @@ class RescheduleIn(BaseModel):
 
 @router.post("/jobs/{job_id}/reschedule")
 def reschedule(job_id: uuid.UUID, body: RescheduleIn, ctx: Ctx = Depends(publisher)):
+    billing.require_feature(ctx.db, ctx.org_id, "scheduled_publishing")
     j = _job(ctx, job_id)
     if j.status not in ("scheduled", "held", "awaiting_manual", "failed"):
         raise HTTPException(409, f"Job is {j.status}")

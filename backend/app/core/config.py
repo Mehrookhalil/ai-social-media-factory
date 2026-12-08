@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     scheduler_tick_seconds: float = 60.0
     global_kill_switch: bool = False          # hard stop for every org (env-level emergency stop)
 
+    # Billing (Moyasar). Can also be set by the platform administrator on the Billing page (that takes priority).
+    moyasar_secret_key: str = ""              # sk_test_... (sandbox) or sk_live_...
+    moyasar_webhook_secret: str = ""          # the "Secret Token" of the webhook in the Moyasar dashboard
+
     # Platform app credentials (operator's own developer apps). Empty = integration inactive.
     google_client_id: str = ""
     google_client_secret: str = ""

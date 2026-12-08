@@ -107,6 +107,11 @@ def _save_account(s: Session, org_id, platform: str, external_id: str, name: str
     acc = s.scalar(select(SocialAccount).where(SocialAccount.org_id == org_id, SocialAccount.platform == platform,
                                                SocialAccount.external_id == external_id))
     if not acc:
+        from .billing import QuotaExceeded, check
+        try:
+            check(s, org_id, "social_accounts")
+        except QuotaExceeded as exc:
+            raise OAuthError(exc.detail) from exc
         acc = SocialAccount(org_id=org_id, platform=platform, external_id=external_id, name=name)
         s.add(acc)
     acc.name, acc.handle, acc.status, acc.scopes, acc.last_error = name, handle, "connected", scopes, None

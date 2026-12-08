@@ -17,6 +17,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import delete, func, select
 
+from ..services import billing
 from ..core.security import hash_password, verify_password, create_access_token
 from ..db.models import Invitation, Membership, Organization, SocialAccount, User
 from ..db.session import system_session
@@ -147,6 +148,7 @@ def list_invites(ctx: Ctx = Depends(admin)):
 @router.post("/team/invites")
 def invite(body: InviteIn, bg: BackgroundTasks, ctx: Ctx = Depends(admin)):
     _check_can_grant(ctx, body.role)
+    billing.check(ctx.db, ctx.org_id, "team_members")
     invite_limiter.check(f"invite:{ctx.org_id}")
     email = str(body.email).lower()
     already = ctx.db.scalar(select(User.id).join(Membership, Membership.user_id == User.id)

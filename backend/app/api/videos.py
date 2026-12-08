@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from ..services import billing
 from ..db.models import (Caption, Channel, ChannelSettings, ChannelSocialAccount, Organization, PublishingJob, Script,
                          SocialAccount, Task, Thumbnail, Video)
 from ..pipeline.media import SIZES
@@ -68,6 +69,8 @@ class ProduceIn(BaseModel):
 @router.post("/videos")
 def produce_video(body: ProduceIn, ctx: Ctx = Depends(editor)):
     """Queue a video now (from an approved script, or with an AI-generated one). The worker renders it."""
+    billing.check(ctx.db, ctx.org_id, "videos")
+    billing.check(ctx.db, ctx.org_id, "storage_gb")
     ch = ctx.db.get(Channel, body.channel_id)
     if not ch:
         raise HTTPException(404, "Channel not found")
@@ -107,6 +110,7 @@ def retry_video(video_id: uuid.UUID, ctx: Ctx = Depends(editor)):
 @router.post("/videos/{video_id}/approve")
 def approve_video(video_id: uuid.UUID, ctx: Ctx = Depends(publisher)):
     """Release a rendered video that was held (e.g. channel requires review) and schedule it."""
+    billing.require_feature(ctx.db, ctx.org_id, "scheduled_publishing")
     v = _video(ctx, video_id)
     if not v.file_path or v.status not in ("held", "ready"):
         raise HTTPException(409, "Only rendered held/ready videos can be approved")

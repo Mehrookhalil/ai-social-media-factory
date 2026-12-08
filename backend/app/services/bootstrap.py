@@ -27,6 +27,8 @@ DEFAULT_PROVIDERS = [
 def bootstrap_org(s: Session, org: Organization) -> None:
     org.settings = {**DEFAULT_ORG_SETTINGS, **(org.settings or {})}
     ensure_default_providers(s, org)
+    from .billing import subscription
+    subscription(s, org.id)  # every workspace starts on the Free plan
 
 
 def ensure_default_providers(s: Session, org: Organization) -> None:

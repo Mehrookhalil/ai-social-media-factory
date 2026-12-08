@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
+from ..services import billing
 from ..core.config import get_settings
 from ..core.security import encrypt_secret, mask, decrypt_secret
 from ..db.models import (AIProvider, Analytics, ApiUsage, AuditLog, Channel, Notification, Organization,
@@ -487,6 +488,8 @@ def put_org_settings(body: OrgSettingsIn, ctx: Ctx = Depends(admin)):
     except ZoneInfoNotFoundError:
         raise HTTPException(422, "Unknown timezone")
     org = _org(ctx)
+    if body.auto_publish and not org_settings(org).get("auto_publish"):
+        billing.require_feature(ctx.db, ctx.org_id, "auto_publishing")
     org.name, org.timezone = body.name, body.timezone
     org.settings = {**org_settings(org), **body.model_dump(exclude={"name", "timezone"})}
     audit(ctx.db, ctx.org_id, "settings.update", user_id=ctx.user_id, detail=body.model_dump())
