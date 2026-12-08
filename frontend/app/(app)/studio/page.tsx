@@ -238,9 +238,10 @@ function PublishCard({ id, v, onDone }: { id: string; v: any; onDone: () => void
   const { busy, run } = useAction();
   const tz = useTz();
   const accounts = targets.data || [];
+  const [opts, setOpts] = useState<PostOptions>({ youtube_privacy: "", tiktok_mode: "" });
   const post = async (ids: string[], key: string) => {
     if (!confirm("Publish this video now? It uploads within about a minute.")) return;
-    if (await run(key, () => api.post(`/videos/${id}/post-now`, { account_ids: ids }), "Publishing started")) { targets.reload(); onDone(); }
+    if (await run(key, () => api.post(`/videos/${id}/post-now`, { account_ids: ids, ...cleanOptions(opts) }), "Publishing started")) { targets.reload(); onDone(); }
   };
   const jobFor = (accId: string) => (v.jobs || []).find((j: any) => j.social_account_id === accId && j.status !== "cancelled");
   return (
@@ -251,7 +252,7 @@ function PublishCard({ id, v, onDone }: { id: string; v: any; onDone: () => void
         <ul className="divide-y divide-line">
           {accounts.map((a) => {
             const job = jobFor(a.id);
-            const done = job && ["processing", "published"].includes(job.status);
+            const done = job && ["processing", "published", "awaiting_user"].includes(job.status);
             return (
               <li key={a.id} className="flex flex-wrap items-center gap-3 py-3">
                 <BrandTile brand={a.platform} size="sm" />
@@ -259,22 +260,47 @@ function PublishCard({ id, v, onDone }: { id: string; v: any; onDone: () => void
                   <div className="font-medium">{a.name}{a.handle && <span className="ml-1 text-xs text-mute">@{a.handle}</span>}</div>
                   <div className="text-xs text-mute">
                     {a.status !== "connected" ? <span className="text-amber-500">needs reconnecting</span> : !a.eligible ? <span className="text-red-500">not eligible: {a.reasons.join("; ")}</span> : a.linked ? "linked to this channel" : "connected (not linked to this channel)"}
+                    {job?.status === "awaiting_user" && <div className="text-amber-600">{job.last_error || "Open the app to finish posting."}</div>}
                     {job && <> · <Badge>{job.status}</Badge> {job.status === "scheduled" && fmtDate(job.scheduled_at, tz)}{job.external_url && <a className="ml-1 text-brand underline" href={job.external_url} target="_blank" rel="noreferrer">view</a>}</>}
                   </div>
                 </div>
                 <button className="btn btn-primary" disabled={!!done || a.status !== "connected" || !a.eligible || busy === a.id} onClick={() => post([a.id], a.id)}>
-                  {busy === a.id ? <Spinner /> : <Send className="h-4 w-4" />}{done ? (job.status === "published" ? "Posted" : "Posting…") : "Post now"}
+                  {busy === a.id ? <Spinner /> : <Send className="h-4 w-4" />}{done ? (job.status === "published" ? "Posted" : job.status === "awaiting_user" ? "Finish in TikTok" : "Posting…") : "Post now"}
                 </button>
               </li>
             );
           })}
         </ul>}
-      {accounts.length > 0 && <ScheduleBox id={id} accounts={accounts} onDone={() => { targets.reload(); onDone(); }} />}
+      {accounts.length > 0 && <PostOptionsRow accounts={accounts} opts={opts} setOpts={setOpts} />}
+      {accounts.length > 0 && <ScheduleBox id={id} accounts={accounts} opts={opts} onDone={() => { targets.reload(); onDone(); }} />}
       {v.file_path && <div className="mt-4 border-t border-line pt-4">
         <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-mute">Download for manual upload</div>
         <div className="flex flex-wrap gap-2">{PLATFORMS.map((p) => <a key={p} className="btn btn-ghost" href={`/api/videos/${id}/export?platform=${p}`}><BrandIcon brand={p} className="h-4 w-4" /><Download className="h-3.5 w-3.5" />{p}</a>)}</div>
       </div>}
     </Card>
+  );
+}
+
+type PostOptions = { youtube_privacy: string; tiktok_mode: string };
+const cleanOptions = (o: PostOptions) => Object.fromEntries(Object.entries(o).filter(([, v]) => v));
+
+/** Per-post choices. Empty = the account's default from Social Accounts settings. */
+function PostOptionsRow({ accounts, opts, setOpts }: { accounts: any[]; opts: PostOptions; setOpts: (o: PostOptions) => void }) {
+  const has = (p: string) => accounts.some((a) => a.platform === p && a.status === "connected");
+  if (!has("youtube") && !has("tiktok")) return null;
+  return (
+    <div className="mt-3 flex flex-wrap gap-3">
+      {has("youtube") && <Field label="YouTube visibility for this post">
+        <select className="input w-56" value={opts.youtube_privacy} onChange={(e) => setOpts({ ...opts, youtube_privacy: e.target.value })}>
+          <option value="">Account default</option><option value="public">Public</option><option value="unlisted">Unlisted</option><option value="private">Private</option>
+        </select>
+      </Field>}
+      {has("tiktok") && <Field label="TikTok" hint="A draft goes to your TikTok inbox; you add sounds and post it from the TikTok app.">
+        <select className="input w-56" value={opts.tiktok_mode} onChange={(e) => setOpts({ ...opts, tiktok_mode: e.target.value })}>
+          <option value="">Account default</option><option value="direct">Post directly</option><option value="inbox">Send as draft to TikTok app</option>
+        </select>
+      </Field>}
+    </div>
   );
 }
 
@@ -284,7 +310,7 @@ function localInput(d: Date) {
 }
 
 /** One click: pick a time, the server posts it to YouTube and Facebook by itself at that time. */
-function ScheduleBox({ id, accounts, onDone }: { id: string; accounts: any[]; onDone: () => void }) {
+function ScheduleBox({ id, accounts, opts, onDone }: { id: string; accounts: any[]; opts: PostOptions; onDone: () => void }) {
   const usable = accounts.filter((a) => a.status === "connected" && a.eligible);
   const preferred = usable.filter((a) => ["youtube", "facebook"].includes(a.platform) && true);
   const [picked, setPicked] = useState<string[]>(preferred.map((a) => a.id));
@@ -297,7 +323,7 @@ function ScheduleBox({ id, accounts, onDone }: { id: string; accounts: any[]; on
     const at = new Date(when);
     if (isNaN(at.getTime())) return alert("Pick a date and time");
     if (at.getTime() < Date.now()) return alert("That time has passed. Pick a time in the future, or use Post now.");
-    if (await run("sched", () => api.post(`/videos/${id}/schedule`, { account_ids: picked, scheduled_at: at.toISOString() }), `Scheduled for ${at.toLocaleString()}`)) onDone();
+    if (await run("sched", () => api.post(`/videos/${id}/schedule`, { account_ids: picked, scheduled_at: at.toISOString(), ...cleanOptions(opts) }), `Scheduled for ${at.toLocaleString()}`)) onDone();
   };
   return (
     <div className="mt-4 rounded-xl border border-brand/30 bg-brand/5 p-4">

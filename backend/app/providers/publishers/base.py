@@ -45,6 +45,7 @@ class PublishContext:
 @dataclass
 class PublishOutcome:
     status: str                    # "published" (platform confirmed) | "processing" (check again later)
+                                   # | "awaiting_user" (the creator must finish it in the platform's app)
     external_id: str | None = None
     url: str | None = None
     state: dict = field(default_factory=dict)

@@ -13,6 +13,7 @@ export default function SettingsPage() {
   const { data, error, loading, reload } = useApi<any>("/settings");
   const health = useApi<any>("/health");
   const tasks = useApi<any[]>("/tasks");
+  const { run: taskRun } = useAction();
   const { me, refreshMe } = useMe();
   const isAdmin = me?.role === "owner" || me?.role === "admin";
   const audit = useApi<any[]>(isAdmin ? "/audit-logs" : null);
@@ -69,10 +70,23 @@ export default function SettingsPage() {
 
         <AccountCards />
 
-        <Card title="Recent background tasks" actions={<button className="btn btn-ghost" onClick={tasks.reload}>Refresh</button>}>
-          {!tasks.data?.length ? <Empty>No tasks yet.</Empty> : <div className="max-h-80 overflow-y-auto"><table className="tbl">
-            <thead><tr><th>Created</th><th>Kind</th><th>Status</th><th>Attempts</th><th>Error</th></tr></thead>
-            <tbody>{tasks.data.map((t) => <tr key={t.id}><td className="whitespace-nowrap text-xs">{fmtDate(t.created_at, tz)}</td><td>{t.kind}</td><td><Badge>{t.status}</Badge></td><td>{t.attempts}/{t.max_attempts}</td><td className="max-w-xs truncate text-xs text-red-500" title={t.last_error || ""}>{t.last_error?.split("\n")[0]}</td></tr>)}</tbody>
+        <Card title="Background tasks" actions={<button className="btn btn-ghost" onClick={tasks.reload}>Refresh</button>}>
+          <p className="mb-2 text-xs text-mute">Video renders and lighter jobs (analytics, research, account checks) run in separate lines, so a long render never blocks the rest. Higher plans and jobs you start yourself move forward in the line; everyone's waiting time counts too.</p>
+          {!tasks.data?.length ? <Empty>No tasks yet.</Empty> : <div className="max-h-96 overflow-y-auto"><table className="tbl">
+            <thead><tr><th>Created</th><th>Task</th><th>Status</th><th>Attempts</th><th>Details</th><th /></tr></thead>
+            <tbody>{tasks.data.map((t) => <tr key={t.id}>
+              <td className="whitespace-nowrap text-xs">{fmtDate(t.created_at, tz)}</td>
+              <td>{t.label || t.kind}{t.priority > 0 && <div className="text-xs text-mute">started by you</div>}</td>
+              <td><Badge>{t.status}</Badge></td>
+              <td>{t.attempts}/{t.max_attempts}</td>
+              <td className="max-w-xs text-xs">
+                {t.status === "queued" && (t.waiting_until ? <span className="text-mute">retry {fmtDate(t.waiting_until, tz)}</span> : t.position ? <span className="text-mute">#{t.position} in the {t.lane === "heavy" ? "render" : "task"} line</span> : null)}
+                {t.error && <div className="truncate text-red-500" title={t.last_error || ""}>{t.error}</div>}
+              </td>
+              <td className="whitespace-nowrap">
+                {t.status === "queued" && <button className="btn btn-ghost" onClick={async () => (await taskRun("c" + t.id, () => api.post(`/tasks/${t.id}/cancel`), "Cancelled")) && tasks.reload()}>Cancel</button>}
+                {["failed", "cancelled"].includes(t.status) && <button className="btn btn-ghost" onClick={async () => (await taskRun("r" + t.id, () => api.post(`/tasks/${t.id}/retry`), "Queued again")) && tasks.reload()}>Run again</button>}
+              </td></tr>)}</tbody>
           </table></div>}
         </Card>
       </div>

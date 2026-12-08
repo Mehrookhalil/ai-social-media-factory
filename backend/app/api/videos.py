@@ -86,7 +86,7 @@ def produce_video(body: ProduceIn, ctx: Ctx = Depends(editor)):
               target_duration_sec=(cs.duration_min_sec + cs.duration_max_sec) // 2)
     ctx.db.add(v)
     ctx.db.flush()
-    ctx.db.add(Task(org_id=ctx.org_id, kind="produce_video", idempotency_key=f"produce-manual:{v.id}", max_attempts=1,
+    ctx.db.add(Task(org_id=ctx.org_id, kind="produce_video", idempotency_key=f"produce-manual:{v.id}", max_attempts=1, priority=1,
                     payload={"channel_id": str(ch.id), "video_id": str(v.id)}))
     audit(ctx.db, ctx.org_id, "video.queue", user_id=ctx.user_id, entity="video", entity_id=v.id)
     return _video_out(ctx, v)
@@ -102,7 +102,7 @@ def retry_video(video_id: uuid.UUID, ctx: Ctx = Depends(editor)):
         if sc and sc.status == "needs_review":
             raise HTTPException(409, "The script is waiting for review. Approve or edit it first.")
     v.status, v.error, v.hold_reasons, v.progress = "queued", None, [], {}
-    ctx.db.add(Task(org_id=ctx.org_id, kind="produce_video", idempotency_key=f"produce-retry:{v.id}:{uuid.uuid4().hex[:6]}",
+    ctx.db.add(Task(org_id=ctx.org_id, kind="produce_video", idempotency_key=f"produce-retry:{v.id}:{uuid.uuid4().hex[:6]}", priority=1,
                     max_attempts=1, payload={"channel_id": str(v.channel_id), "video_id": str(v.id)}))
     return _video_out(ctx, v)
 
@@ -147,6 +147,9 @@ def _recheck_format(ctx: Ctx, v: Video) -> None:
 
 class PostNowIn(BaseModel):
     account_ids: list[uuid.UUID] = Field(min_length=1, max_length=10)
+    # per-post choices; empty = the account's own default (Social Accounts settings)
+    youtube_privacy: str | None = Field(default=None, pattern="^(public|unlisted|private)$")
+    tiktok_mode: str | None = Field(default=None, pattern="^(direct|inbox)$")
 
 
 @router.get("/videos/{video_id}/targets")
@@ -174,7 +177,7 @@ class ScheduleIn(PostNowIn):
 @router.post("/videos/{video_id}/post-now")
 def post_now(video_id: uuid.UUID, body: PostNowIn, ctx: Ctx = Depends(publisher)):
     """Publish right away to the chosen connected accounts (the worker uploads within a minute)."""
-    return _queue_post(ctx, video_id, body.account_ids, dt.datetime.now(dt.UTC), "post_now")
+    return _queue_post(ctx, video_id, body.account_ids, dt.datetime.now(dt.UTC), "post_now", body)
 
 
 @router.post("/videos/{video_id}/schedule")
@@ -192,10 +195,21 @@ def schedule_post(video_id: uuid.UUID, body: ScheduleIn, ctx: Ctx = Depends(publ
         raise HTTPException(422, "That time is in the past. Pick a future time, or use Post now.")
     if when > now + dt.timedelta(days=180):
         raise HTTPException(422, "Pick a time within the next 6 months")
-    return _queue_post(ctx, video_id, body.account_ids, max(when, now), "scheduled_by_user")
+    return _queue_post(ctx, video_id, body.account_ids, max(when, now), "scheduled_by_user", body)
 
 
-def _queue_post(ctx: Ctx, video_id: uuid.UUID, account_ids: list[uuid.UUID], when: dt.datetime, event: str) -> dict:
+def _post_options(acc: SocialAccount, body: PostNowIn | None) -> dict:
+    if body is None:
+        return {}
+    if acc.platform == "youtube" and body.youtube_privacy:
+        return {"privacy": body.youtube_privacy}
+    if acc.platform == "tiktok" and body.tiktok_mode:
+        return {"tiktok_mode": body.tiktok_mode}
+    return {}
+
+
+def _queue_post(ctx: Ctx, video_id: uuid.UUID, account_ids: list[uuid.UUID], when: dt.datetime, event: str,
+                body: PostNowIn | None = None) -> dict:
     v = _video(ctx, video_id)
     if not v.file_path or v.status not in ("held", "ready", "scheduled", "published"):
         raise HTTPException(409, "Only rendered videos can be posted")
@@ -215,7 +229,7 @@ def _queue_post(ctx: Ctx, video_id: uuid.UUID, account_ids: list[uuid.UUID], whe
             raise HTTPException(409, f"Not eligible for {acc.platform}: {'; '.join(e.get('reasons') or [])}")
         busy = ctx.db.scalar(select(PublishingJob).where(
             PublishingJob.video_id == v.id, PublishingJob.social_account_id == acc.id,
-            PublishingJob.status.in_(("processing", "published"))))
+            PublishingJob.status.in_(("processing", "published", "awaiting_user"))))
         if busy:
             raise HTTPException(409, f"Already {busy.status} on {acc.name}")
         # reuse a pending job for this account (move it to now), otherwise create one
@@ -223,13 +237,21 @@ def _queue_post(ctx: Ctx, video_id: uuid.UUID, account_ids: list[uuid.UUID], whe
             PublishingJob.video_id == v.id, PublishingJob.social_account_id == acc.id,
             PublishingJob.status.in_(("scheduled", "held", "failed", "cancelled", "awaiting_manual"))))
         status, note = "scheduled", None
-        if acc.platform == "tiktok" and (acc.meta or {}).get("require_confirmation", True):
+        opts = _post_options(acc, body)
+        mode = opts.get("tiktok_mode") or (acc.meta or {}).get("post_mode") or "direct"
+        # Direct Post: TikTok's guidelines want the creator to pick privacy per post. A draft ("inbox")
+        # is finished in the TikTok app, so it needs no confirmation here.
+        if acc.platform == "tiktok" and mode == "direct" and (acc.meta or {}).get("require_confirmation", True):
             status, note = "held", "Confirm TikTok privacy to post"
         if job:
             job.scheduled_at, job.status, job.last_error, job.next_attempt_at = now, status, note, None
+            if opts:
+                state = dict(job.platform_state or {})
+                job.platform_state = {**state, "options": {**state.get("options", {}), **opts}}
         else:
             job = PublishingJob(org_id=ctx.org_id, video_id=v.id, social_account_id=acc.id, platform=acc.platform,
                                 scheduled_at=now, status=status, last_error=note,
+                                platform_state={"options": opts} if opts else {},
                                 idempotency_key=f"{v.id}:{acc.platform}:{acc.id}:now:{uuid.uuid4().hex[:6]}")
             ctx.db.add(job)
         ctx.db.flush()
@@ -248,7 +270,7 @@ def cancel_video(video_id: uuid.UUID, ctx: Ctx = Depends(editor)):
         raise HTTPException(409, "Already published")
     v.status = "cancelled"
     for j in ctx.db.scalars(select(PublishingJob).where(PublishingJob.video_id == v.id,
-                                                        PublishingJob.status.in_(("scheduled", "held", "awaiting_manual")))):
+                                                        PublishingJob.status.in_(("scheduled", "held", "awaiting_manual", "awaiting_user")))):
         j.status = "cancelled"
     return _video_out(ctx, v)
 

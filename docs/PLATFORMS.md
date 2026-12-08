@@ -89,6 +89,40 @@ Confirm. Posts are labelled AI-generated.
 **Limits.** About 6 upload initialisations per minute per user, and a daily cap on posts per creator set by
 TikTok; the dialog shows the account's max video length.
 
+**Send as draft (inbox).** In the account settings (or per post in Studio) choose *Send as draft to the
+TikTok app*. The factory uploads the video with the `video.upload` scope; TikTok sends the creator an inbox
+notification and they add sounds, pick privacy and post from the TikTok app. The job shows **Finish in the
+app** (`awaiting_user`) and the worker checks every 30 minutes until TikTok reports the post as complete.
+After 7 days it stops and asks you to paste the post link. Drafts need no per-post confirmation here, because
+the creator confirms inside TikTok.
+
+**Webhook (optional, recommended).** In the TikTok developer portal, *Webhooks*, set the callback URL to
+`https://<your domain>/api/webhooks/tiktok`. The factory checks the `TikTok-Signature` header (HMAC-SHA256
+with your client secret, 5-minute window). A post event only makes the worker re-check the status through
+the API right away; the webhook alone never marks a post published. `authorization.removed` marks the
+account as needing reconnection.
+
+---
+
+## Running as a public SaaS: approvals you need
+
+Customers connect their own channels through **your** developer apps (one Google app, one Meta app, one
+TikTok app for the whole platform; keys in API Configuration > Platform apps). Until each platform approves
+your app, only you and your listed testers can connect. Everything below is free; it takes paperwork and
+waiting time, not money. After each approval, tick it under **Social Accounts > Platform approvals**
+(platform administrator only) so customers see the right limits.
+
+| Platform | Without approval | What to submit | What you need ready |
+|---|---|---|---|
+| YouTube (Google) | Consent screen in *Testing*: max 100 test users, connections expire every 7 days | *Publish app*, then OAuth verification for `youtube.upload` and `youtube.readonly` (sensitive scopes) | Privacy policy and terms on your domain, homepage, verified domain in Search Console, a demo video of the connect + upload flow |
+| YouTube quota | 10,000 units/day per project; about 100 uploads/day | [YouTube API audit / quota extension form](https://support.google.com/youtube/contact/yt_api_form) when you need more | Same demo, expected daily uploads |
+| Facebook + Instagram (Meta) | *Development* mode: only people with a role on the app | Business Verification, then App Review for `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `business_management`, and for Instagram `instagram_basic`, `instagram_content_publish`, `instagram_manage_insights`; switch the app to *Live* | Business documents, privacy policy URL, a screen recording per permission, a test account for the reviewer |
+| TikTok | Unaudited: Direct Post is private only (SELF_ONLY) and a few users; drafts work | App review (Login Kit + Content Posting API), then the **Direct Post audit** | Website with terms + privacy, demo video showing per-post privacy choice and consent (the queue's Confirm dialog does this) |
+
+The **Integration status** card on Social Accounts shows, per account, whether it is connected, expiring,
+expired, missing a permission, or has failed posts, with a Reconnect button. Once a day the worker refreshes
+each account's token and makes one cheap API call, so a revoked connection is reported before a post fails.
+
 ---
 
 ## Optional services

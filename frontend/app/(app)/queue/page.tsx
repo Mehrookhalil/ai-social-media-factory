@@ -7,7 +7,7 @@ import { Badge, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Toggle
 import { useTz } from "@/components/me";
 import { fromLocalInput, toLocalInput } from "@/lib/tz";
 
-const STATUSES = [["scheduled,processing,held,awaiting_manual", "Active"], ["held", "Needs confirmation"], ["awaiting_manual", "Manual upload"], ["failed", "Failed"], ["published", "Published"], ["cancelled", "Cancelled"], ["", "All"]];
+const STATUSES = [["scheduled,processing,held,awaiting_manual,awaiting_user", "Active"], ["held", "Needs confirmation"], ["awaiting_user", "Finish in the app"], ["awaiting_manual", "Manual upload"], ["failed", "Failed"], ["published", "Published"], ["cancelled", "Cancelled"], ["", "All"]];
 const PLATFORMS = ["", "youtube", "tiktok", "facebook", "instagram"];
 
 export default function QueuePage() {

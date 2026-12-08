@@ -135,8 +135,9 @@ def confirm(job_id: uuid.UUID, body: ConfirmIn, ctx: Ctx = Depends(publisher)):
         raise HTTPException(422, "You must agree to TikTok's Music Usage Confirmation to post")
     if j.status != "held":
         raise HTTPException(409, f"Job is {j.status}")
-    j.platform_state = {**(j.platform_state or {}), "options": {"privacy_level": body.privacy_level,
-                                                                "disable_comment": body.disable_comment}}
+    state = dict(j.platform_state or {})
+    j.platform_state = {**state, "options": {**state.get("options", {}), "privacy_level": body.privacy_level,
+                                             "disable_comment": body.disable_comment}}
     j.status, j.last_error = "scheduled", None
     history(ctx.db, j, "confirmed", privacy=body.privacy_level, by=str(ctx.user_id))
     return _out(ctx, j)

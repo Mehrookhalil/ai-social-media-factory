@@ -23,6 +23,8 @@ PUBLISHERS = {"youtube": youtube.publish, "facebook": meta.publish_facebook, "in
               "tiktok": tiktok.publish}
 BACKOFF_MIN = [2, 10, 30, 120, 360]
 STALE_LOCK = dt.timedelta(minutes=45)
+# A TikTok draft waits in the creator's inbox; stop checking after this and ask for the post link instead.
+AWAITING_USER_MAX = dt.timedelta(days=7)
 
 
 def _now() -> dt.datetime:
@@ -84,7 +86,7 @@ def claim_due_jobs(limit: int = 3) -> list[uuid.UUID]:
         q = (select(PublishingJob).join(Organization, Organization.id == PublishingJob.org_id)
              .where(Organization.automation_paused.is_(False),
                     or_(PublishingJob.status == "scheduled",
-                        (PublishingJob.status == "processing") & PublishingJob.locked_at.is_(None)),
+                        PublishingJob.status.in_(("processing", "awaiting_user")) & PublishingJob.locked_at.is_(None)),
                     PublishingJob.scheduled_at <= now,
                     or_(PublishingJob.next_attempt_at.is_(None), PublishingJob.next_attempt_at <= now))
              .order_by(PublishingJob.scheduled_at).limit(limit).with_for_update(skip_locked=True, of=PublishingJob))
@@ -164,6 +166,24 @@ def publish_job(job_id) -> str:
             if all(x in ("published", "cancelled") for x in others):
                 v = s.get(Video, video.id)
                 v.status = "published"
+        elif outcome.status == "awaiting_user":
+            job.attempts -= 1  # waiting for the creator is not a failed attempt
+            first = (job.platform_state or {}).get("awaiting_since")
+            since = dt.datetime.fromisoformat(first) if first else _now()
+            job.platform_state = {**job.platform_state, "awaiting_since": since.isoformat()}
+            job.locked_at = None
+            if _now() - since > AWAITING_USER_MAX:
+                job.status, job.next_attempt_at = "awaiting_manual", None
+                job.last_error = ("The TikTok draft was not posted within 7 days. Post it in the TikTok app, "
+                                  "then paste the post link here to mark it published.")
+                history(s, job, "awaiting_user_expired")
+                notify(s, job.org_id, "TikTok draft still waiting", job.last_error, "warning", "/queue")
+            else:
+                job.status, job.last_error = "awaiting_user", outcome.note or None
+                job.next_attempt_at = _now() + dt.timedelta(seconds=outcome.check_after_sec)
+                if not first:
+                    history(s, job, "awaiting_user", note=outcome.note)
+                    notify(s, job.org_id, f"Finish your {job.platform.title()} post", outcome.note, "info", "/queue")
         else:
             job.status, job.locked_at = "processing", None
             job.next_attempt_at = _now() + dt.timedelta(seconds=outcome.check_after_sec)

@@ -41,10 +41,16 @@ def test_youtube_resumable_upload(tmp_path, monkeypatch):
 
     monkeypatch.setattr(youtube.httpx, "post", post)
     monkeypatch.setattr(youtube.httpx, "put", put)
-    out = youtube.publish(ctx(tmp_path, size=10 * 1024 * 1024))
+    c = ctx(tmp_path, size=10 * 1024 * 1024)
+    out = youtube.publish(c)
+    # uploaded, but only published once YouTube has processed it
+    assert out.status == "processing" and c.state["video_id"] == "VID123" and "session_url" not in c.state
+    assert calls[1][1] == "bytes 0-8388607/10485760" and calls[2][1] == "bytes 8388608-10485759/10485760"
+    monkeypatch.setattr(youtube.httpx, "get", lambda url, **kw: R(200, json={"items": [
+        {"id": "VID123", "status": {"uploadStatus": "processed", "privacyStatus": "public"}}]}))
+    out = youtube.publish(c)
     assert out.status == "published" and out.external_id == "VID123"
     assert out.url == "https://www.youtube.com/shorts/VID123"
-    assert calls[1][1] == "bytes 0-8388607/10485760" and calls[2][1] == "bytes 8388608-10485759/10485760"
 
 
 def test_youtube_quota_error_is_retryable(tmp_path, monkeypatch):

@@ -5,6 +5,8 @@ thumbnails.set costs 50 units and videos.list 1 unit out of the default 10,000 u
 """
 from __future__ import annotations
 
+import datetime as dt
+
 import httpx
 
 from .base import (FatalError, PublishContext, PublishOutcome, RetryableError, raise_for)
@@ -22,7 +24,27 @@ def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+PRIVACY = ("public", "unlisted", "private")
+# YouTube's reasons for refusing an upload, in words a creator understands.
+REJECTIONS = {"duplicate": "YouTube rejected it as a duplicate of a video already on this channel",
+              "copyright": "YouTube rejected it for copyright", "length": "the video is longer than this channel allows "
+              "(verify the channel to upload videos over 15 minutes)", "termsOfUse": "YouTube rejected it under its "
+              "Terms of Service", "inappropriate": "YouTube rejected it as inappropriate",
+              "uploaderAccountSuspended": "the YouTube account is suspended", "uploaderAccountClosed":
+              "the YouTube account is closed", "trademark": "YouTube rejected it for trademark reasons",
+              "legal": "YouTube rejected it for legal reasons", "claim": "YouTube rejected it after a claim"}
+PROCESSING_GIVE_UP = dt.timedelta(minutes=45)
+
+
+def privacy_for(ctx: PublishContext) -> str:
+    """Per-post choice first (Studio post dialog), then the account's default."""
+    p = ctx.options.get("privacy") or ctx.account_meta.get("privacy") or "public"
+    return p if p in PRIVACY else "public"
+
+
 def publish(ctx: PublishContext) -> PublishOutcome:
+    if ctx.state.get("video_id"):          # uploaded already: only check YouTube's processing result
+        return check_processing(ctx)
     total = ctx.video_path.stat().st_size
     session = ctx.state.get("session_url")
     if not session:
@@ -30,7 +52,7 @@ def publish(ctx: PublishContext) -> PublishOutcome:
             "snippet": {"title": ctx.title[:100] or "Untitled", "description": ctx.description[:5000],
                         "tags": ctx.tags[:30], "categoryId": CATEGORY_IDS.get((ctx.category or "").lower(), "27"),
                         "defaultLanguage": ctx.language, "defaultAudioLanguage": ctx.language},
-            "status": {"privacyStatus": ctx.account_meta.get("privacy", "public"),
+            "status": {"privacyStatus": privacy_for(ctx),
                        "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True},
         }
         r = httpx.post(UPLOAD_URL, params={"uploadType": "resumable", "part": "snippet,status"}, json=body,
@@ -74,23 +96,70 @@ def publish(ctx: PublishContext) -> PublishOutcome:
 
 
 def _done(ctx: PublishContext, video: dict) -> PublishOutcome:
+    """Upload finished. The video only counts as published once YouTube has processed it (or at least
+    accepted it): a duplicate or copyright rejection arrives after the upload."""
     vid = video.get("id")
     if not vid:
         raise FatalError(f"YouTube returned no video id: {video}")
     note = ""
     if ctx.thumbnail_path and ctx.thumbnail_path.exists():
         try:
-            r = httpx.post(f"https://www.googleapis.com/upload/youtube/v3/thumbnails/set", params={"videoId": vid},
+            r = httpx.post("https://www.googleapis.com/upload/youtube/v3/thumbnails/set", params={"videoId": vid},
                            content=ctx.thumbnail_path.read_bytes(), timeout=60,
                            headers={**_h(ctx.access_token), "Content-Type": "image/jpeg"})
             if r.status_code >= 400:
                 note = f"Custom thumbnail not set ({r.status_code}): the channel may need phone verification."
         except httpx.HTTPError as exc:
             note = f"Custom thumbnail upload failed: {exc}"
+    ctx.state.pop("session_url", None)
+    ctx.state.update({"video_id": vid, "uploaded_at": dt.datetime.now(dt.UTC).isoformat(), "thumb_note": note,
+                      "upload_status": (video.get("status") or {}).get("uploadStatus")})
+    return PublishOutcome("processing", vid, None, state=ctx.state, check_after_sec=60,
+                          note="Uploaded; waiting for YouTube to process the video")
+
+
+def _url(ctx: PublishContext, vid: str) -> str:
     short = ctx.aspect_ratio == "9:16" and ctx.duration <= 180
-    url = f"https://www.youtube.com/shorts/{vid}" if short else f"https://www.youtube.com/watch?v={vid}"
-    status = (video.get("status") or {}).get("uploadStatus")
-    return PublishOutcome("published", vid, url, state={"upload_status": status}, note=note)
+    return f"https://www.youtube.com/shorts/{vid}" if short else f"https://www.youtube.com/watch?v={vid}"
+
+
+def check_processing(ctx: PublishContext) -> PublishOutcome:
+    st = ctx.state
+    vid = st["video_id"]
+    r = httpx.get(f"{API}/videos", params={"part": "status,processingDetails", "id": vid},
+                  headers=_h(ctx.access_token), timeout=30)
+    raise_for(r, "YouTube")
+    items = r.json().get("items", [])
+    try:
+        age = dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(st.get("uploaded_at", ""))
+    except ValueError:
+        age = PROCESSING_GIVE_UP
+    note = st.get("thumb_note") or ""
+    if not items:
+        if age < dt.timedelta(minutes=10):   # the API can lag a little right after an upload
+            return PublishOutcome("processing", vid, None, state=st, check_after_sec=60)
+        st.clear()
+        raise FatalError(f"YouTube video {vid} no longer exists (it was deleted or removed)")
+    status = items[0].get("status") or {}
+    up = status.get("uploadStatus")
+    st["upload_status"] = up
+    if up in ("rejected", "failed", "deleted"):
+        st.clear()   # a retry must upload again, not keep re-checking a refused video
+    if up == "rejected":
+        reason = status.get("rejectionReason") or "unknown"
+        raise FatalError(f"YouTube did not accept the video: {REJECTIONS.get(reason, reason)}")
+    if up in ("failed", "deleted"):
+        raise FatalError(f"YouTube processing {up}: {status.get('failureReason') or 'no reason given'}")
+    if up == "processed":
+        if status.get("privacyStatus") and status["privacyStatus"] != "public":
+            note = (note + " " if note else "") + f"Posted as {status['privacyStatus']} on YouTube."
+        return PublishOutcome("published", vid, _url(ctx, vid), state=st, note=note)
+    if age >= PROCESSING_GIVE_UP:   # accepted and live at its URL; YouTube may still be making HD versions
+        return PublishOutcome("published", vid, _url(ctx, vid), state=st,
+                              note=(note + " " if note else "") + "YouTube is still processing the video; "
+                                   "it may take a while before it plays in high quality.")
+    return PublishOutcome("processing", vid, None, state=st, check_after_sec=90,
+                          note=f"YouTube processing ({up or 'uploaded'})")
 
 
 def fetch_stats(token: str, video_ids: list[str]) -> dict[str, dict]:
