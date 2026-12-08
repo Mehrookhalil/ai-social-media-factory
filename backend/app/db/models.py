@@ -93,6 +93,9 @@ class Channel(Base):
     default_voice: Mapped[dict] = _jsonb()
     video_style: Mapped[str] = mapped_column(Text, nullable=False, server_default="faceless")
     content_strategy: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    sub_niche: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    country: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    tone: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     daily_target: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     created_at: Mapped[dt.datetime] = _created()
@@ -180,6 +183,7 @@ class ContentTopic(Base):
     angle: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     source: Mapped[str] = mapped_column(Text, nullable=False, server_default="ai")
     sources: Mapped[list] = _jsonb("[]")
+    research: Mapped[dict] = _jsonb()
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="new")
     fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[dt.datetime] = _created()
@@ -551,4 +555,13 @@ class Coupon(Base):
     redeemed: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     valid_until: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    created_at: Mapped[dt.datetime] = _created()
+
+
+class CustomNiche(Base):
+    __tablename__ = "custom_niches"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    org_id: Mapped[uuid.UUID] = _org_fk()
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    sub_niches: Mapped[list[str]] = _text_array()
     created_at: Mapped[dt.datetime] = _created()

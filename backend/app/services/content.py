@@ -16,12 +16,22 @@ from ..providers.llm.base import LLMError, LLMResult
 from . import content_checks as cc
 from . import doodle_script
 from . import metadata_rich as mr
+from . import niches
 from .common import record_usage
 from .providers import get_llm
 
-WORDS_PER_SEC = {"en": 2.5, "ar": 2.0, "ur": 2.2}
 PLATFORMS = ("youtube", "tiktok", "facebook", "instagram")
-LANG_NAMES = {"en": "English", "ar": "Arabic", "ur": "Urdu", "hi": "Hindi", "fr": "French", "es": "Spanish"}
+
+
+class _LangNames:
+    """Language code -> name, including languages the platform administrator added."""
+
+    def get(self, code, default=None):
+        name = niches.language_name(code)
+        return name if name != code or default is None else default
+
+
+LANG_NAMES = _LangNames()
 
 
 class ContentError(RuntimeError):
@@ -81,8 +91,9 @@ def generate_topics(s: Session, org: Organization, channel: Channel, cs: Channel
     src_txt = "\n".join(f"- [{i}] {it['title']} ({it['published_at'] or 'undated'}): {it['summary'][:200]}"
                         for i, it in enumerate(sources)) or "(none)"
     prompt = f"""Channel: {channel.name}
-Niche: {channel.niche}
+Niche: {channel.niche}{' / ' + channel.sub_niche if channel.sub_niche else ''}
 Audience: {channel.target_audience or 'general'}
+Country: {channel.country or 'worldwide'}
 Language: {LANG_NAMES.get(channel.language, channel.language)}
 Strategy: {channel.content_strategy or 'educational, engaging'}
 Today: {dt.date.today().isoformat()}
@@ -139,22 +150,56 @@ Rules:
 - No promises of profit, no "guaranteed", no "risk-free". Educational tone for finance topics.
 - Each scene has narration plus a short English stock-footage search query describing the visuals.
 - A scene may include a simple chart ONLY when its numbers come from the provided sources.
+- Structure, in this order, each scene labelled with its "section": hook (grab attention in the first
+  sentence), intro (what the viewer will get), main (the core points, answering real viewer questions),
+  facts (supporting facts from the sources), example (a concrete, relatable example), engagement (one
+  question for the audience to answer in the comments), conclusion (a natural wrap-up), cta (optional).
 Output JSON only."""
 
+SECTIONS = ("hook", "intro", "main", "facts", "example", "engagement", "conclusion", "cta")
 
-def _target_words(cs: ChannelSettings, language: str) -> tuple[int, int]:
-    wps = WORDS_PER_SEC.get(language, 2.3)
-    target_sec = (cs.duration_min_sec + cs.duration_max_sec) / 2
-    return int(target_sec * wps), int(target_sec)
+
+def _target_words(cs: ChannelSettings, language: str, target_sec: int | None = None) -> tuple[int, int]:
+    wps = niches.words_per_second(language)
+    secs = target_sec or (cs.duration_min_sec + cs.duration_max_sec) / 2
+    return int(secs * wps), int(secs)
+
+
+def ensure_research(s: Session, org: Organization, channel: Channel, cs: ChannelSettings,
+                    topic: ContentTopic) -> str | None:
+    """Research the topic once before its first script. Returns an error text when research failed; the
+    script is then written without the brief (never with invented facts)."""
+    if (topic.research or {}).get("generated_at"):
+        return None
+    from . import research
+    try:
+        research.research_topic(s, org, channel, cs, topic)
+        return None
+    except (ContentError, httpx.HTTPError) as exc:
+        return f"Research skipped: {exc}"[:300]
+
+
+def _guidance(topic: ContentTopic, tone: str | None, instruction: str | None) -> str:
+    from .research import brief_text
+    parts = [brief_text(topic)]
+    if tone:
+        parts.append(f"Tone of voice: {tone}")
+    if instruction:
+        parts.append(f"Reviewer's instruction for this version (follow it): {instruction}")
+    return "\n".join(p for p in parts if p)
 
 
 def generate_doodle_script(s: Session, org: Organization, channel: Channel, cs: ChannelSettings,
-                           topic: ContentTopic, on_step=None) -> Script:
+                           topic: ContentTopic, on_step=None, target_sec: int | None = None,
+                           tone: str | None = None, instruction: str | None = None) -> Script:
     """Whiteboard explainer: hook, sections with line-by-line bullets, recap, end card, thumbnail idea."""
-    _, secs = _target_words(cs, channel.language)
+    _, secs = _target_words(cs, channel.language, target_sec)
     sources = topic.sources or []
     src_txt = "\n".join(f"- {x.get('title')} ({x.get('published_at') or 'undated'}): {(x.get('summary') or '')[:300]}"
                         for x in sources) or "(no sources: avoid specific figures)"
+    guidance = _guidance(topic, tone, instruction)
+    if guidance:
+        src_txt += "\n\nResearch brief:\n" + guidance
     previous = s.scalars(select(Script.full_text).where(Script.org_id == org.id)
                          .order_by(Script.created_at.desc()).limit(200)).all()
 
@@ -188,11 +233,27 @@ def generate_doodle_script(s: Session, org: Organization, channel: Channel, cs: 
 
 
 def generate_script(s: Session, org: Organization, channel: Channel, cs: ChannelSettings,
-                    topic: ContentTopic, on_step=None) -> Script:
-    """on_step(fraction) reports how far the writing is (used by the Studio progress bar)."""
+                    topic: ContentTopic, on_step=None, target_sec: int | None = None, tone: str | None = None,
+                    instruction: str | None = None, research: bool = True) -> Script:
+    """Research the topic (once), then write the script. on_step(fraction) reports progress (Studio bar).
+    target_sec overrides the channel's length; tone overrides the channel's tone."""
+    research_note = ensure_research(s, org, channel, cs, topic) if research else None
+    tone = tone or channel.tone or None
     if channel.video_style == "doodle":
-        return generate_doodle_script(s, org, channel, cs, topic, on_step=on_step)
-    words, secs = _target_words(cs, channel.language)
+        script = generate_doodle_script(s, org, channel, cs, topic, on_step=on_step, target_sec=target_sec,
+                                        tone=tone, instruction=instruction)
+    else:
+        script = _generate_scene_script(s, org, channel, cs, topic, target_sec, tone, instruction)
+    script.meta = {**(script.meta or {}), "target_sec": _target_words(cs, channel.language, target_sec)[1],
+                   **({"tone": tone} if tone else {}), **({"instruction": instruction} if instruction else {}),
+                   **({"research_note": research_note} if research_note else {})}
+    return script
+
+
+def _generate_scene_script(s: Session, org: Organization, channel: Channel, cs: ChannelSettings,
+                           topic: ContentTopic, target_sec: int | None, tone: str | None,
+                           instruction: str | None) -> Script:
+    words, secs = _target_words(cs, channel.language, target_sec)
     scenes_n = max(3, min(14, secs // 6))
     sources = topic.sources or []
     src_txt = "\n".join(f"- {x.get('title')} ({x.get('published_at') or 'undated'}) {x.get('url')}: "
@@ -207,10 +268,12 @@ Target length: about {words} words of narration (~{secs} seconds), split into {s
 Call to action to end with: {cs.cta or channel.content_strategy[:120] or 'Follow for more.'}
 Sources:
 {src_txt}
+{_guidance(topic, tone, instruction)}
 
 JSON schema:
-{{"title":"...", "hook":"first sentence", "scenes":[{{"narration":"...", "visual_query":"english stock footage query",
-"on_screen_text":"max 6 words", "chart": null}}], "cta":"..."}}
+{{"title":"...", "hook":"first sentence", "scenes":[{{"section":"hook|intro|main|facts|example|engagement|conclusion|cta",
+"narration":"...", "visual_query":"english stock footage query", "on_screen_text":"max 6 words", "chart": null}}],
+"cta":"..."}}
 A chart, when used, is {{"type":"bar","title":"...","labels":["..."],"values":[1,2],"source":"source url"}}."""
     last_err = None
     for attempt in range(3):
@@ -251,14 +314,17 @@ def _script_from_llm(org_id, channel: Channel, topic: ContentTopic, res: LLMResu
             if not (len(vals) == len(labels) and 1 < len(vals) <= 8 and all(isinstance(v, (int, float)) for v in vals)
                     and chart.get("source")):
                 chart = None  # charts without a source or with malformed data are dropped
+        section = _clean(sc.get("section")).lower()
         scenes.append({"narration": narration, "visual_query": _clean(sc.get("visual_query"))[:80] or channel.niche,
-                       "on_screen_text": _clean(sc.get("on_screen_text"))[:60], "chart": chart})
+                       "on_screen_text": _clean(sc.get("on_screen_text"))[:60], "chart": chart,
+                       "section": section if section in SECTIONS else "main"})
     if not scenes:
         raise ContentError("The model returned a script with no scenes")
     hook = _clean(d.get("hook")) or scenes[0]["narration"]
     cta = _clean(d.get("cta"))
     if cta and cta not in scenes[-1]["narration"]:
-        scenes.append({"narration": cta, "visual_query": channel.niche, "on_screen_text": "", "chart": None})
+        scenes.append({"narration": cta, "visual_query": channel.niche, "on_screen_text": "", "chart": None,
+                       "section": "cta"})
     full = " ".join(sc["narration"] for sc in scenes)
     return Script(org_id=org_id, channel_id=channel.id, topic_id=topic.id, language=channel.language,
                   title=_clean(d.get("title"))[:200] or topic.title, hook=hook, body=full, cta=cta, full_text=full,
@@ -307,6 +373,22 @@ def create_manual_script(s: Session, org_id, channel: Channel, cs: ChannelSettin
     s.add(sc_obj)
     s.flush()
     return sc_obj
+
+
+def regenerate_script(s: Session, org: Organization, channel: Channel, cs: ChannelSettings, old: Script,
+                      instruction: str | None = None, target_sec: int | None = None, tone: str | None = None) -> Script:
+    """Write a new version of a script from the same topic (and research). The old version is rejected."""
+    if old.status == "used":
+        raise ContentError("This script was already used for a video")
+    topic = s.get(ContentTopic, old.topic_id) if old.topic_id else None
+    if not topic:
+        raise ContentError("Only scripts written from a topic can be regenerated. Edit this one instead.")
+    new = generate_script(s, org, channel, cs, topic, target_sec=target_sec or (old.meta or {}).get("target_sec"),
+                          tone=tone or (old.meta or {}).get("tone"), instruction=instruction)
+    old.status = "rejected"
+    new.meta = {**(new.meta or {}), "replaces": str(old.id)}
+    s.flush()
+    return new
 
 
 # ----------------------------------------------------------------------------- metadata

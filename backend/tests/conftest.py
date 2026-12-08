@@ -83,6 +83,18 @@ ROOMY = {"videos_per_month": 10_000, "ai_generations_per_month": 10_000, "channe
 
 
 @pytest.fixture(autouse=True)
+def offline_research(monkeypatch):
+    """Tests never reach Wikipedia or YouTube suggestions; a test that needs them stubs them itself."""
+    from app.providers import research as free_sources
+    from app.services import research
+
+    def offline(*a, **k):
+        raise free_sources.SourceUnavailable("offline in tests")
+    monkeypatch.setattr(research, "wikipedia", offline)
+    monkeypatch.setattr(free_sources, "youtube_suggestions", offline)
+
+
+@pytest.fixture(autouse=True)
 def roomy_free_plan(database):
     from sqlalchemy import update
     from app.db.models import Plan

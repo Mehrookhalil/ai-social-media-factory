@@ -11,13 +11,12 @@ from ..services import billing
 from ..db.models import (Channel, ChannelSettings, ChannelSocialAccount, PublishingJob, SocialAccount, Video)
 from ..providers.tts.catalog import DEFAULT_VOICE_BY_LANG
 from ..services.common import audit, org_dir, rel
+from ..services.niches import NICHES
 from ..services.scheduling import DEFAULT_SCHEDULE
 from .deps import Ctx, editor, get_ctx
 from .serialize import row
 
 router = APIRouter(prefix="/channels", tags=["channels"])
-NICHES = ["Finance", "Cryptocurrency", "Forex and Trading Education", "Motivation", "Business", "Technology",
-          "Artificial Intelligence", "Education", "Interesting Facts", "Entertainment", "Lifestyle", "News and Explainers"]
 HEX = r"^#[0-9A-Fa-f]{6}$"
 
 
@@ -36,6 +35,9 @@ class VoiceIn(BaseModel):
 class ChannelIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     niche: str = Field(min_length=1, max_length=80)
+    sub_niche: str = Field(default="", max_length=80)
+    country: str = Field(default="", pattern=r"^([A-Z]{2})?$")
+    tone: str = Field(default="", max_length=60)
     description: str = Field(default="", max_length=2000)
     target_audience: str = Field(default="", max_length=500)
     language: str = Field(default="en", pattern=r"^[a-z]{2}$")
@@ -110,7 +112,7 @@ def _out(ctx: Ctx, ch: Channel) -> dict:
 
 @router.get("/niches")
 def niches():
-    return NICHES
+    return list(NICHES)
 
 
 @router.get("")

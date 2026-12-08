@@ -21,7 +21,7 @@ from ..core.config import get_settings
 from ..db.models import Organization, SystemHeartbeat, Task
 from ..db.session import system_session
 from ..pipeline.produce import produce
-from ..services import channel_insights
+from ..services import channel_insights, content_batch
 from ..services.analytics import collect_for_org
 from ..services.common import notify, org_settings
 from ..services.publishing import claim_due_jobs, publish_job
@@ -92,6 +92,8 @@ def run_task(t: Task) -> None:
         except Exception as exc:
             channel_insights.mark_failed(iid, f"Unexpected error: {exc}")
             raise
+    elif t.kind == "content_batch":
+        content_batch.run(t.id, t.org_id, p)
     elif t.kind == "collect_analytics":
         with system_session() as s:
             res = collect_for_org(s, t.org_id)

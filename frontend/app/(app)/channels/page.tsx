@@ -14,14 +14,17 @@ const ENGINE_GROUPS = [["kokoro", "Natural, human-like (Kokoro)"], ["piper", "Ne
 type Channel = any;
 
 const blank = () => ({
-  name: "", niche: "Motivation", description: "", target_audience: "", language: "en",
+  name: "", niche: "Motivation", sub_niche: "", country: "", tone: "", description: "", target_audience: "", language: "en",
   brand: { primary_color: "#6D28D9", secondary_color: "#0F172A", accent_color: "#FACC15", tagline: "" },
   default_voice: { voice_id: "", speed: 1.0 }, video_style: "faceless", content_strategy: "", daily_target: 1, is_active: true,
 });
 
 export default function ChannelsPage() {
   const { data, error, loading, reload } = useApi<Channel[]>("/channels");
-  const niches = useApi<string[]>("/channels/niches").data || [];
+  const optionsApi = useApi<any>("/content/options");
+  const options = optionsApi.data;
+  const niches: string[] = (options?.niches || []).map((n: any) => n.name);
+  const langs: string[][] = options?.languages?.map((l: any) => [l.code, l.name]) || LANGS;
   const voices = useApi<any[]>("/voices").data || [];
   const accounts = useApi<any[]>("/accounts").data || [];
   const [edit, setEdit] = useState<any | null>(null);
@@ -34,7 +37,8 @@ export default function ChannelsPage() {
     const body = { ...edit };
     const id = body.id;
     const payload = {
-      name: body.name, niche: body.niche, description: body.description || "", target_audience: body.target_audience || "",
+      name: body.name, niche: body.niche, sub_niche: body.sub_niche || "", country: (body.country || "").toUpperCase(),
+      tone: body.tone || "", description: body.description || "", target_audience: body.target_audience || "",
       language: body.language, brand: { primary_color: body.brand.primary_color, secondary_color: body.brand.secondary_color,
         accent_color: body.brand.accent_color, tagline: body.brand.tagline || "" },
       default_voice: { voice_id: body.default_voice?.voice_id || null, speed: Number(body.default_voice?.speed || 1) },
@@ -116,13 +120,29 @@ export default function ChannelsPage() {
         {edit && (
           <div className="grid gap-4 md:grid-cols-2">
             <Field label="Name"><input className="input" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
-            <Field label="Niche">
+            <Field label="Niche" hint={edit.niche && niches.length > 0 && !niches.some((n) => n.toLowerCase() === edit.niche.trim().toLowerCase())
+              ? <button type="button" className="underline" disabled={busy === "niche"} onClick={async () => {
+                  if (await run("niche", () => api.post("/niches", { name: edit.niche, sub_niches: edit.sub_niche ? [edit.sub_niche] : [] }), "Saved to your niches")) optionsApi.reload();
+                }}>Save “{edit.niche}” as one of my niches</button> : "Pick one or type your own."}>
               <input className="input" list="niches" value={edit.niche} onChange={(e) => setEdit({ ...edit, niche: e.target.value })} />
               <datalist id="niches">{niches.map((n) => <option key={n} value={n} />)}</datalist>
             </Field>
+            <Field label="Sub-niche (optional)">
+              <input className="input" list="subniches" value={edit.sub_niche || ""} onChange={(e) => setEdit({ ...edit, sub_niche: e.target.value })} />
+              <datalist id="subniches">{(options?.niches?.find((n: any) => n.name === edit.niche)?.sub_niches || []).map((n: string) => <option key={n} value={n} />)}</datalist>
+            </Field>
+            <Field label="Tone of voice">
+              <select className="input" value={edit.tone || ""} onChange={(e) => setEdit({ ...edit, tone: e.target.value })}>
+                <option value="">Automatic</option>
+                {(options?.tones || []).map((t: string) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </Field>
+            <Field label="Country (optional)" hint="Two letters, e.g. SA, US, PK. Used for research and search questions. Empty = worldwide.">
+              <input className="input uppercase" maxLength={2} value={edit.country || ""} onChange={(e) => setEdit({ ...edit, country: e.target.value.replace(/[^a-z]/gi, "").toUpperCase() })} />
+            </Field>
             <Field label="Language">
               <select className="input" value={edit.language} onChange={(e) => setEdit({ ...edit, language: e.target.value, default_voice: { ...edit.default_voice, voice_id: "" } })}>
-                {LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                {langs.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
             </Field>
             <Field label="Video style" hint="Whiteboard cartoon explainer: like a hand-drawn explainer with a pencil drawing each idea. Works in every size; for long YouTube videos pick 16:9 and 2 to 4 minutes in Settings.">
