@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Download, Music, Play, PlugZap, Save, Trash2, Upload } from "lucide-react";
+import { useMe } from "@/components/me";
 import { api, fmtBytes } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { Badge, Card, Empty, ErrorBox, Field, PageHeader, Spinner, Toggle, useAction, useToast } from "@/components/ui";
@@ -83,7 +84,8 @@ function ProviderCard({ p, pricing, onSaved }: { p: any; pricing: any; onSaved: 
       actions={<Toggle checked={enabled} onChange={setEnabled} label={enabled ? "Enabled" : "Disabled"} />}>
       <p className="mb-3 text-sm text-mute">{info.desc} {info.link && <a href={info.link} target="_blank" rel="noreferrer" className="text-brand underline">Get it</a>}</p>
       <div className="space-y-3">
-        {info.fields.map(([k, l]) => <Field key={k} label={l}><input className="input" value={cfg[k] ?? ""} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })} /></Field>)}
+        {p.server_managed && info.fields.some(([k]) => k === "url") && <p className="text-xs text-mute">The server address is managed by the platform administrator.</p>}
+        {info.fields.filter(([k]) => !(p.server_managed && k === "url")).map(([k, l]) => <Field key={k} label={l}><input className="input" value={cfg[k] ?? ""} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })} /></Field>)}
         {p.name === "claude" && pricing && <div className="text-xs text-mute">Prices per million tokens (input/output): {Object.entries(pricing).map(([m, v]: [string, any]) => `${m} $${v.input_per_mtok}/$${v.output_per_mtok}`).join(" · ")}. Spend counts toward your monthly budget cap.</div>}
         {info.secret && <Field label={info.secret} hint={p.has_secret ? `Stored encrypted (${p.secret_hint}). Leave blank to keep.` : "Stored encrypted on the server; never shown again."}>
           <input type="password" autoComplete="off" className="input" value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>}
@@ -100,6 +102,7 @@ function ProviderCard({ p, pricing, onSaved }: { p: any; pricing: any; onSaved: 
 
 function VoiceRow({ v, onChange }: { v: any; onChange: () => void }) {
   const { busy, run } = useAction();
+  const owner = !!useMe().me?.is_superadmin;
   const toast = useToast();
   const audio = useRef<HTMLAudioElement | null>(null);
   const preview = async () => {
@@ -118,7 +121,7 @@ function VoiceRow({ v, onChange }: { v: any; onChange: () => void }) {
       <td className="max-w-xs text-xs"><Badge color={color}>{v.commercial}</Badge> {v.license}</td>
       <td>{v.installed ? <Badge color="green">installed</Badge> : <Badge color="gray">not downloaded</Badge>}</td>
       <td className="whitespace-nowrap space-x-1">
-        {!v.installed && v.engine === "piper" && v.commercial !== "no" && <button className="btn btn-ghost" disabled={busy === "d"} onClick={async () => (await run("d", () => api.post(`/voices/${encodeURIComponent(v.id)}/download`), "Voice downloaded")) && onChange()}>{busy === "d" ? <Spinner /> : <Download className="h-4 w-4" />}Download</button>}
+        {owner && !v.installed && v.engine === "piper" && v.commercial !== "no" && <button className="btn btn-ghost" disabled={busy === "d"} onClick={async () => (await run("d", () => api.post(`/voices/${encodeURIComponent(v.id)}/download`), "Voice downloaded")) && onChange()}>{busy === "d" ? <Spinner /> : <Download className="h-4 w-4" />}Download</button>}
         {v.installed && v.commercial !== "no" && <button className="btn btn-ghost" disabled={busy === "p"} onClick={preview}>{busy === "p" ? <Spinner /> : <Play className="h-4 w-4" />}</button>}
         {v.commercial === "verify" && <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={v.acknowledged} onChange={async (e) => {
           if (e.target.checked && !confirm(`Confirm you have checked the licence and may use this voice commercially:\n\n${v.license}`)) return;
@@ -131,6 +134,7 @@ function VoiceRow({ v, onChange }: { v: any; onChange: () => void }) {
 
 function KokoroPanel({ onInstalled }: { onInstalled: () => void }) {
   const st = useApi<any>("/voices/engines/kokoro");
+  const owner = !!useMe().me?.is_superadmin;
   const { busy, run } = useAction();
   const state = st.data?.state;
   useEffect(() => {
@@ -151,7 +155,7 @@ function KokoroPanel({ onInstalled }: { onInstalled: () => void }) {
           {state === "downloading" && <div className="text-xs text-mute">{pct}% ({fmtBytes(st.data.done || 0)} of {st.data.total ? fmtBytes(st.data.total) : "…"})</div>}
           {state === "failed" && <div className="text-xs text-red-500">Download failed: {st.data.error}</div>}
         </div>
-        {state !== "installed" && state !== "downloading" && <button className="btn btn-primary" disabled={busy === "k"} onClick={async () => { if (await run("k", () => api.post("/voices/engines/kokoro/download"), "Download started")) st.reload(); }}>
+        {owner && state !== "installed" && state !== "downloading" && <button className="btn btn-primary" disabled={busy === "k"} onClick={async () => { if (await run("k", () => api.post("/voices/engines/kokoro/download"), "Download started")) st.reload(); }}>
           {busy === "k" ? <Spinner /> : <Download className="h-4 w-4" />}Download Kokoro voices</button>}
       </div>
     </div>

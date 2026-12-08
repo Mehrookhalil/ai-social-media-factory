@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
 from ..core.security import decrypt_secret, encrypt_secret
-from ..db.models import AIProvider, OAuthState, OAuthToken, SocialAccount
+from ..db.models import OAuthState, OAuthToken, SocialAccount
 from ..providers.publishers import tiktok as tt
 from ..providers.publishers import youtube as yt
 from ..providers.publishers.base import AuthError
@@ -47,19 +47,13 @@ def redirect_uri(platform: str) -> str:
 
 
 def app_credentials(s: Session, org_id, platform: str) -> tuple[str, str]:
-    """Operator's own developer-app credentials: API Configuration page first, then environment."""
-    row = s.scalar(select(AIProvider).where(AIProvider.org_id == org_id, AIProvider.kind == "platform",
-                                            AIProvider.name == platform))
-    cid = (row.config or {}).get("client_id") if row else None
-    secret = decrypt_secret(row.secret_enc) if row and row.secret_enc else None
-    env = get_settings()
-    fallback = {"youtube": (env.google_client_id, env.google_client_secret),
-                "meta": (env.meta_app_id, env.meta_app_secret),
-                "tiktok": (env.tiktok_client_key, env.tiktok_client_secret)}[platform]
-    cid, secret = cid or fallback[0], secret or fallback[1]
-    if not cid or not secret:
-        raise OAuthError(f"{platform} app credentials are missing. Add them in API Configuration.")
-    return cid, secret
+    """The platform owner's developer-app credentials, shared by every workspace (never per customer)."""
+    from .platform import platform_app
+    app = platform_app(platform)
+    if not app.configured:
+        raise OAuthError(f"{platform} publishing is not set up on this platform yet. "
+                         "The platform administrator must add the app keys in API Configuration.")
+    return app.client_id, app.client_secret
 
 
 def meta_scopes(target: str = "facebook") -> list[str]:

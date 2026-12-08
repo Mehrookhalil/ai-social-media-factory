@@ -3,6 +3,7 @@ marks a job published after the platform confirms it."""
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import uuid
 
 from sqlalchemy import or_, select, text
@@ -16,6 +17,8 @@ from .common import abs_path, notify, record_usage
 from .oauth import OAuthError, refresh_if_needed
 from .scheduling import history
 
+log = logging.getLogger("factory.publishing")
+
 PUBLISHERS = {"youtube": youtube.publish, "facebook": meta.publish_facebook, "instagram": meta.publish_instagram,
               "tiktok": tiktok.publish}
 BACKOFF_MIN = [2, 10, 30, 120, 360]
@@ -24,6 +27,50 @@ STALE_LOCK = dt.timedelta(minutes=45)
 
 def _now() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
+
+
+class CheckpointState(dict):
+    """Publisher state that is saved to the job the moment it changes.
+
+    Upload sessions (YouTube session URL, Meta video id, TikTok publish id) must survive a worker crash
+    mid-upload; otherwise the retry starts a brand-new upload and the video is posted twice."""
+
+    def __init__(self, job_id, options: dict, *args, **kw):
+        super().__init__(*args, **kw)
+        self.pop("options", None)
+        self._job_id, self._options = job_id, options
+
+    def _save(self) -> None:
+        try:
+            with system_session() as s:
+                job = s.get(PublishingJob, self._job_id)
+                if job is not None:
+                    job.platform_state = {**dict(self), "options": self._options}
+        except Exception:  # noqa: BLE001 - a failed checkpoint must not break the upload itself
+            log.exception("could not checkpoint publishing state for job %s", self._job_id)
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        self._save()
+
+    def __delitem__(self, key):
+        super().__delitem__(key)
+        self._save()
+
+    def pop(self, key, *default):
+        had = key in self
+        value = super().pop(key, *default)
+        if had and hasattr(self, "_job_id"):
+            self._save()
+        return value
+
+    def update(self, *args, **kw):
+        super().update(*args, **kw)
+        self._save()
+
+    def clear(self):
+        super().clear()
+        self._save()
 
 
 def claim_due_jobs(limit: int = 3) -> list[uuid.UUID]:
@@ -79,7 +126,8 @@ def publish_job(job_id) -> str:
             hashtags=(cap.hashtags if cap else []), category=(cap.category if cap else None),
             language=(cap.language if cap else "en"),
             thumbnail_path=abs_path(thumb.file_path) if thumb else None, aspect_ratio=video.aspect_ratio,
-            duration=float(video.duration_sec or 0), state=dict(job.platform_state or {}),
+            duration=float(video.duration_sec or 0),
+            state=CheckpointState(job.id, (job.platform_state or {}).get("options", {}), job.platform_state or {}),
             options=dict((job.platform_state or {}).get("options", {})))
         job.attempts += 1
         history(s, job, "attempt", attempt=job.attempts)

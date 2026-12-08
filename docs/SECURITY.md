@@ -15,6 +15,14 @@
   automatically and revoked at the platform on disconnect where the platform supports it.
 - **Publishing integrity.** Idempotency keys on every production task and publishing job; a job is marked
   published only on a platform confirmation (or a URL you paste for manual uploads). Retries are capped.
+- **Platform owner vs customers.** The first account is the platform administrator. Only that account
+  sets the shared developer apps (Google, Meta, TikTok, stored in `system_settings`, which customer
+  sessions cannot read), installs voices on the server and sees server paths. Customer workspaces cannot
+  set server addresses such as the Ollama or Stable Diffusion URL (SSRF protection): they always use the
+  platform's servers. User files are served with a sandboxing Content-Security-Policy.
+- **No double posts after a crash.** Upload sessions (YouTube session URL, Meta video id, TikTok publish
+  id) are saved to the job the moment the platform creates them, so a restarted worker resumes the same
+  upload instead of starting a second one.
 - **Money.** Zero-paid mode disables paid providers. With it off, Claude calls are checked against the
   monthly cap before each call. Nothing is purchased or subscribed automatically.
 - **Audit log** of sign-ins, settings, provider, account, channel and video actions (System Settings).

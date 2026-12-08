@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from ..db.models import MediaAsset
 from ..providers.visuals.stock import (Clip, LocalStableDiffusion, PexelsProvider, PixabayProvider, VisualError,
                                        download)
+from .platform import org_is_trusted
 from .common import abs_path, org_dir, record_usage, rel
 from .providers import get_provider_row, provider_secret
 
@@ -33,7 +34,7 @@ class DBVisualSource:
         sd_row = get_provider_row(s, org_id, "image", "local_sd")
         self.sd = (LocalStableDiffusion(sd_row.config.get("url", "http://localhost:7860"),
                                         int(sd_row.config.get("steps", 20)))
-                   if sd_row and sd_row.enabled else None)
+                   if sd_row and sd_row.enabled and org_is_trusted(s, org_id) else None)
         self.errors: list[str] = []
 
     def _cached(self, query: str, kind: str) -> list[MediaAsset]:

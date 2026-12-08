@@ -24,9 +24,11 @@ from ..services.analytics import recommendations
 from ..services.common import (DEFAULT_ORG_SETTINGS, audit, day_bounds_utc, dir_size, org_dir, org_settings,
                                org_today, storage_root)
 from ..services.oauth import redirect_uri
+from ..services.platform import (PLATFORMS, is_platform_admin, org_is_trusted, platform_app, save_platform_app,
+                                   strip_server_urls)
 from ..services.providers import month_spend
 from ..services.scheduling import plan_production
-from .deps import Ctx, admin, editor, get_ctx
+from .deps import Ctx, RateLimiter, admin, editor, get_ctx
 from .serialize import row
 
 router = APIRouter(tags=["system"])
@@ -184,7 +186,16 @@ def list_providers(ctx: Ctx = Depends(get_ctx)):
     from ..services.bootstrap import ensure_default_providers
     ensure_default_providers(ctx.db, _org(ctx))  # adds providers introduced by updates (e.g. Kokoro) to existing orgs
     ctx.db.flush()
-    return [_prov_out(p) for p in ctx.db.scalars(select(AIProvider).order_by(AIProvider.kind, AIProvider.priority))]
+    trusted = org_is_trusted(ctx.db, ctx.org_id)
+    out = []
+    for p in ctx.db.scalars(select(AIProvider).where(AIProvider.kind != "platform")
+                            .order_by(AIProvider.kind, AIProvider.priority)):
+        o = _prov_out(p)
+        if not trusted:
+            o["config"] = strip_server_urls(o.get("config") or {})
+        o["server_managed"] = not trusted
+        out.append(o)
+    return out
 
 
 @router.put("/providers/{provider_id}")
@@ -196,6 +207,10 @@ def update_provider(provider_id: uuid.UUID, body: ProviderIn, ctx: Ctx = Depends
     if body.enabled and p.is_paid and st["zero_paid_mode"]:
         raise HTTPException(409, "Zero-paid mode is on. Turn it off in Budget Management before enabling a paid provider.")
     safe_cfg = {k: v for k, v in body.config.items() if k not in ("api_key", "secret", "client_secret")}
+    if not org_is_trusted(ctx.db, ctx.org_id):
+        # Server addresses are platform-wide: a customer must never make the server call an address of
+        # their choosing (SSRF into the database, cloud metadata, other containers).
+        safe_cfg = strip_server_urls(safe_cfg)
     p.enabled, p.config = body.enabled, {**(p.config or {}), **safe_cfg}
     if body.clear_secret:
         p.secret_enc = None
@@ -203,7 +218,10 @@ def update_provider(provider_id: uuid.UUID, body: ProviderIn, ctx: Ctx = Depends
         p.secret_enc = encrypt_secret(body.secret.strip())
     audit(ctx.db, ctx.org_id, "provider.update", user_id=ctx.user_id, entity="ai_provider", entity_id=p.id,
           detail={"name": p.name, "enabled": p.enabled})
-    return _prov_out(p)
+    out = _prov_out(p)
+    if not org_is_trusted(ctx.db, ctx.org_id):
+        out["config"] = strip_server_urls(out.get("config") or {})
+    return out
 
 
 @router.post("/providers/{provider_id}/test")
@@ -212,8 +230,10 @@ def test_provider(provider_id: uuid.UUID, ctx: Ctx = Depends(admin)):
     if not p:
         raise HTTPException(404, "Provider not found")
     try:
+        trusted = org_is_trusted(ctx.db, ctx.org_id)
+        cfg_url = (p.config or {}).get("url") if trusted else None
         if p.name == "ollama":
-            models = OllamaProvider(p.config.get("url") or get_settings().ollama_url, p.config.get("model", "")).list_models()
+            models = OllamaProvider(cfg_url or get_settings().ollama_url, p.config.get("model", "")).list_models()
             ok = (p.config.get("model") or get_settings().ollama_model) in models
             return {"ok": ok, "models": models, "message": "Model installed" if ok else
                     f"Ollama is running but '{p.config.get('model')}' is not pulled. Run: ollama pull {p.config.get('model')}"}
@@ -227,7 +247,9 @@ def test_provider(provider_id: uuid.UUID, ctx: Ctx = Depends(admin)):
                                                              "per_page": 3}, timeout=15)
             return {"ok": r.status_code == 200, "message": f"HTTP {r.status_code}"}
         if p.name == "local_sd":
-            r = httpx.get(f"{p.config.get('url', '').rstrip('/')}/sdapi/v1/sd-models", timeout=10)
+            if not trusted:
+                return {"ok": False, "message": "Image generation servers are managed by the platform administrator"}
+            r = httpx.get(f"{(cfg_url or '').rstrip('/')}/sdapi/v1/sd-models", timeout=10)
             return {"ok": r.status_code == 200, "message": f"HTTP {r.status_code}"}
         if p.name == "claude":
             import anthropic
@@ -254,6 +276,16 @@ def claude_pricing():
 
 
 # ------------------------------------------------------------------------------ voices
+preview_limiter = RateLimiter(limit=20, window_sec=600)
+
+
+def platform_owner(ctx: Ctx = Depends(get_ctx)) -> Ctx:
+    """Actions that change the shared server (downloads into the common voice folder)."""
+    if not is_platform_admin(ctx.db, ctx.user_id):
+        raise HTTPException(403, "Only the platform administrator can install voices on the server")
+    return ctx
+
+
 @router.get("/voices")
 def voices(ctx: Ctx = Depends(get_ctx)):
     installed = set(tts.installed_piper_voices())
@@ -272,7 +304,7 @@ def kokoro_status(ctx: Ctx = Depends(get_ctx)):
 
 
 @router.post("/voices/engines/kokoro/download")
-def kokoro_download(ctx: Ctx = Depends(admin)):
+def kokoro_download(ctx: Ctx = Depends(platform_owner)):
     """Starts the one-time ~350 MB download in the background; poll GET /voices/engines/kokoro."""
     started = tts.start_kokoro_download()
     audit(ctx.db, ctx.org_id, "voice.kokoro_download", user_id=ctx.user_id, entity="voice", entity_id="kokoro",
@@ -281,7 +313,7 @@ def kokoro_download(ctx: Ctx = Depends(admin)):
 
 
 @router.post("/voices/{voice_id}/download")
-def download_voice(voice_id: str, ctx: Ctx = Depends(admin)):
+def download_voice(voice_id: str, ctx: Ctx = Depends(platform_owner)):
     if voice_id in KOKORO_VOICES:
         return {"ok": True, "started": tts.start_kokoro_download(), **tts.kokoro_status()}
     try:
@@ -311,6 +343,7 @@ def acknowledge_voice(voice_id: str, body: AckIn, ctx: Ctx = Depends(admin)):
 
 @router.post("/voices/preview")
 def preview_voice(body: dict, ctx: Ctx = Depends(get_ctx)):
+    preview_limiter.check(f"preview:{ctx.user_id}")
     from fastapi.responses import FileResponse
     vid, text = str(body.get("voice_id", "")), str(body.get("text", "Hello! This is a voice preview."))[:300]
     out = org_dir(ctx.org_id, "previews") / f"{uuid.uuid4().hex}.wav"
@@ -330,27 +363,27 @@ class PlatformIn(BaseModel):
 
 @router.get("/platform-config")
 def platform_config(ctx: Ctx = Depends(get_ctx)):
+    """Platform-wide developer apps. Everyone sees whether a platform is ready; only the platform owner
+    sees the client id and can change it."""
+    owner = is_platform_admin(ctx.db, ctx.user_id)
     out = {}
-    env = get_settings()
-    env_ids = {"youtube": env.google_client_id, "meta": env.meta_app_id, "tiktok": env.tiktok_client_key}
-    for p in ctx.db.scalars(select(AIProvider).where(AIProvider.kind == "platform")):
-        out[p.name] = {"id": str(p.id), "client_id": (p.config or {}).get("client_id") or "",
-                       "has_secret": bool(p.secret_enc), "from_env": bool(env_ids.get(p.name)),
-                       "redirect_uri": redirect_uri(p.name)}
+    for name in PLATFORMS:
+        app_ = platform_app(name)
+        out[name] = {"configured": app_.configured, "source": app_.source, "editable": owner,
+                     "client_id": app_.client_id if owner else "", "has_secret": owner and app_.configured,
+                     "from_env": app_.source == "env", "redirect_uri": redirect_uri(name)}
     return out
 
 
 @router.put("/platform-config/{name}")
-def set_platform_config(name: str, body: PlatformIn, ctx: Ctx = Depends(admin)):
-    p = ctx.db.scalar(select(AIProvider).where(AIProvider.kind == "platform", AIProvider.name == name))
-    if not p:
+def set_platform_config(name: str, body: PlatformIn, ctx: Ctx = Depends(get_ctx)):
+    if not is_platform_admin(ctx.db, ctx.user_id):
+        raise HTTPException(403, "Only the platform administrator can change platform app keys")
+    if name not in PLATFORMS:
         raise HTTPException(404, "Unknown platform")
-    p.config = {**(p.config or {}), "client_id": body.client_id.strip()}
-    if body.client_secret:
-        p.secret_enc = encrypt_secret(body.client_secret.strip())
-    p.enabled = bool(body.client_id and (p.secret_enc))
+    app_ = save_platform_app(name, body.client_id, body.client_secret)
     audit(ctx.db, ctx.org_id, "platform.config", user_id=ctx.user_id, entity="platform", entity_id=name)
-    return {"ok": True, "enabled": p.enabled}
+    return {"ok": True, "enabled": app_.configured}
 
 
 # ------------------------------------------------------------------------------ budget
@@ -500,16 +533,19 @@ def health(ctx: Ctx = Depends(get_ctx)):
     st = get_settings()
     org = _org(ctx)
     ollama_row = ctx.db.scalar(select(AIProvider).where(AIProvider.kind == "llm", AIProvider.name == "ollama"))
-    url = (ollama_row.config or {}).get("url") if ollama_row else st.ollama_url
+    url = (ollama_row.config or {}).get("url") if ollama_row and org_is_trusted(ctx.db, ctx.org_id) else None
     try:
         models = OllamaProvider(url or st.ollama_url, "").list_models()
         ollama = {"ok": True, "models": models}
     except LLMError as exc:
         ollama = {"ok": False, "error": str(exc)}
-    return {"database": True, "ffmpeg": ffmpeg_available(), "espeak": tts.espeak_available(),
-            "piper_voices": tts.installed_piper_voices(), "kokoro": tts.kokoro_status(), "ollama": ollama, "worker": _worker_status(ctx),
-            "kill_switch": st.global_kill_switch, "automation_paused": org.automation_paused,
-            "storage_dir": str(storage_root()), "disk_free_bytes": shutil.disk_usage(storage_root()).free}
+    out = {"database": True, "ffmpeg": ffmpeg_available(), "espeak": tts.espeak_available(),
+           "piper_voices": tts.installed_piper_voices(), "kokoro": tts.kokoro_status(), "ollama": ollama,
+           "worker": _worker_status(ctx), "kill_switch": st.global_kill_switch,
+           "automation_paused": org.automation_paused}
+    if is_platform_admin(ctx.db, ctx.user_id):  # server details only for the platform administrator
+        out.update(storage_dir=str(storage_root()), disk_free_bytes=shutil.disk_usage(storage_root()).free)
+    return out
 
 
 @router.get("/audit-logs")
