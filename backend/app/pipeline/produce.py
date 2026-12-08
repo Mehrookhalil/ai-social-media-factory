@@ -22,7 +22,8 @@ from .media import MediaError
 from .quality import check_captions, check_package, check_video
 from . import templates as video_templates
 from .render import RenderSpec, render_video
-from .thumbnails import KINDS, alternate_visuals, extract_frame, pick_visual, render_cartoon_thumbnail, render_thumbnail
+from .thumbnails import (KINDS, alternate_layouts, extract_frame, pick_layout, render_cartoon_thumbnail,
+                         render_thumbnail)
 
 
 class ProductionHeld(Exception):
@@ -63,18 +64,18 @@ def _thumb_args(sc: Script) -> dict:
 
 
 def _thumbnail_variants(thumb_dir, sc: Script, language: str, seed: int) -> list[dict]:
-    """Two extra YouTube thumbnails in the same look with a different drawing, for YouTube's "Test & Compare"."""
+    """Two extra YouTube thumbnails in the channel's other looks, for YouTube's "Test & Compare"."""
     a = _thumb_args(sc)
-    main = pick_visual(a["icon"], a["good_label"], a["bad_label"], a["visual"])
+    main = pick_layout(a["good_label"], a["bad_label"])
     out = []
-    for k, vis in enumerate(alternate_visuals(main), start=1):
+    for k, (lay, vis) in enumerate(alternate_layouts(main), start=1):
         name = f"alt-{k}"
         path = thumb_dir / f"youtube-{name}.jpg"
         try:
             render_cartoon_thumbnail("youtube", a["text"], a["icon"], a["good_label"], a["bad_label"], path, language,
                                      variant=seed + k, pill=a["pill"], highlight=a["highlight"], visual=vis,
-                                     expression=a["expression"])
-            out.append({"name": name, "file_path": rel(path), "visual": vis})
+                                     expression=a["expression"], layout=lay)
+            out.append({"name": name, "file_path": rel(path), "visual": vis, "layout": lay})
         except Exception:  # noqa: BLE001 - a variant is optional
             continue
     return out

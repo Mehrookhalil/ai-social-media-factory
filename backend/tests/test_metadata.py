@@ -4,7 +4,8 @@ import uuid as _uuid
 import pytest
 from PIL import Image
 
-from app.pipeline.thumbnails import KINDS, alternate_visuals, pick_visual, render_cartoon_thumbnail
+from app.pipeline.thumbnails import (KINDS, alternate_layouts, alternate_visuals, pick_layout, pick_visual,
+                                    render_cartoon_thumbnail)
 from app.services import metadata_rich as mr
 
 
@@ -59,7 +60,8 @@ def test_visual_choice_and_alternatives():
 @pytest.mark.parametrize("visual", ["person", "object", "crossed", "before_after"])
 def test_sketch_panel_thumbnail(tmp_path, kind, visual):
     out = render_cartoon_thumbnail(kind, "Slept 8 hrs still tired?", "heart", "", "", tmp_path / "t.jpg",
-                                   pill="6 hidden reasons", highlight="still tired", visual=visual, expression="tired")
+                                   pill="6 hidden reasons", highlight="still tired", visual=visual, expression="tired",
+                                   layout="panel")
     im = Image.open(out).convert("RGB")
     assert im.size == KINDS[kind]
     w, h = im.size
@@ -139,7 +141,35 @@ def test_build_metadata_writes_creator_style_captions(client_factory, uid, monke
         yt = out["youtube"]["description"]
         assert "0:00 Intro" in yt and "0:20 Brain fog" in yt and "1:00 Hormones" in yt
         assert "not medical advice" in yt and "📚" not in yt
-        assert out["youtube"]["tags"] == ["what happens if you sleep 4 hours"]
+        assert out["youtube"]["tags"][:3] == ["what happens if you sleep 4 hours", "whiteboard animation", "explained in sketches"]
         assert "#reels" in out["facebook"]["hashtags"] and "4 hours of sleep" in out["facebook"]["description"]
-        assert v.meta["title_ideas"] == reply["titles"]
+        assert v.meta["title_ideas"] == [reply["titles"][0]] + [t + " ✏️" for t in reply["titles"][1:]]
         assert s.query(Caption).filter(Caption.video_id == v.id).count() == 4
+
+
+@pytest.mark.parametrize("kind", list(KINDS))
+def test_channel_sunburst_and_compare_thumbnails(tmp_path, kind):
+    """The channel's current looks: warm sunburst by default, dark green/red split for good-vs-bad."""
+    assert pick_layout("", "") == "sunburst" and pick_layout("8 hours", "4 hours") == "compare"
+    for lay in ("sunburst", "compare", "panel"):
+        alts = alternate_layouts(lay)
+        assert len(alts) == 2 and all(a[0] in ("sunburst", "compare", "panel") for a in alts)
+    sun = Image.open(render_cartoon_thumbnail(kind, "Stomach growling?", "stomach", "", "", tmp_path / "s.jpg",
+                                              pill="it's not just hunger", highlight="growling")).convert("RGB")
+    assert sun.size == KINDS[kind]
+    r, g, b = sun.getpixel((sun.width - 6, 6)) if sun.height <= sun.width * 1.2 else sun.getpixel((6, sun.height // 2))
+    assert r > 200 and 100 < g < 230 and b < 140          # yellow-orange rays
+    cmp_ = Image.open(render_cartoon_thumbnail(kind, "Your brain on...", "brain", "8 hours", "4 hours",
+                                               tmp_path / "c.jpg")).convert("RGB")
+    lr, lg, _ = cmp_.getpixel((cmp_.width // 10, cmp_.height // 3))
+    rr, rg, _ = cmp_.getpixel((cmp_.width * 9 // 10, cmp_.height // 3))
+    assert lg > lr and rr > rg                              # green left, red right
+
+
+def test_sketch_channel_signature_in_titles_and_description():
+    d = {"titles": ["Why Do We Feel Sleepy After Eating Lunch?", "How Your Heart Works ❤️"], "hook": "Lunch, then a nap?",
+         "tags": ["food coma"]}
+    out = mr.assemble(d, title_fallback="t", hook_fallback="h", channel_name="Bodyscribe", chapter_list=[],
+                      sources=[], disclaimer="", default_hashtags=[], cta="", sketch=True)
+    assert out["titles"] == ["Why Do We Feel Sleepy After Eating Lunch? ✏️", "How Your Heart Works ❤️"]
+    assert "new sketch every week" in out["youtube_description"] and "whiteboard animation" in out["tags"]

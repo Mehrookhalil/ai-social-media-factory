@@ -293,9 +293,145 @@ def _illustrate(canvas: Image.Image, area: tuple[int, int, int, int], visual: st
     canvas.alpha_composite(tile, (x0 + (aw - sz) // 2, y0 + (ah - sz) // 2))
 
 
+LAYOUTS = ("sunburst", "compare", "panel")
+
+
+def pick_layout(good_label: str, bad_label: str, layout: str = "") -> str:
+    """The channel's current looks: "compare" for a good-vs-bad topic, otherwise "sunburst".
+    "panel" is the earlier cream-paper / mustard-panel look."""
+    if layout in LAYOUTS:
+        return layout
+    return "compare" if (good_label or "").strip() and (bad_label or "").strip() else "sunburst"
+
+
+def alternate_layouts(main: str) -> list[tuple[str, str]]:
+    """(layout, visual) for two extra Test & Compare thumbnails in the channel's other looks."""
+    if main == "compare":
+        return [("sunburst", "person"), ("panel", "before_after")]
+    if main == "panel":
+        return [("sunburst", "person"), ("sunburst", "crossed")]
+    return [("sunburst", "crossed"), ("panel", "object")]
+
+
 def render_cartoon_thumbnail(kind: str, text: str, icon: str, good_label: str, bad_label: str, out: Path,
                              language: str = "en", variant: int = 0, pill: str = "", highlight: str = "",
-                             visual: str = "", expression: str = "") -> Path:
+                             visual: str = "", expression: str = "", layout: str = "") -> Path:
+    """Bodyscribe thumbnail in one of the channel's looks (see pick_layout)."""
+    lay = pick_layout(good_label, bad_label, layout)
+    if lay == "sunburst":
+        return _render_sunburst(kind, text, icon, out, language, variant, pill, highlight, visual, expression)
+    if lay == "compare":
+        return _render_compare(kind, text, icon, good_label, bad_label, out, language, variant)
+    return _render_panel(kind, text, icon, good_label, bad_label, out, language, variant, pill, highlight, visual,
+                         expression)
+
+
+def _save(canvas: Image.Image, out: Path) -> Path:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    canvas.convert("RGB").save(out, "JPEG", quality=90, optimize=True)
+    return out
+
+
+def _expression_for(text: str, expression: str) -> str:
+    if expression in ("shocked", "tired", "happy", "sad", "thinking", "neutral", "angry", "yawn"):
+        return expression
+    t = (text or "").lower()
+    if "yawn" in t:
+        return "yawn"
+    if any(w in t for w in ("tired", "sleep", "exhaust", "fatigue")):
+        return "tired"
+    return "shocked"
+
+
+def _render_sunburst(kind, text, icon, out, language, variant, pill_text, highlight, visual, expression) -> Path:
+    from . import doodle_art as art
+    from . import thumb_style as ts
+
+    w, h = KINDS[kind]
+    u = min(w, h) / 720
+    vertical = h > w * 1.2
+    expr = _expression_for(text, expression)
+    text = re.sub(r"\s+", " ", (text or "").upper()).strip()[:48] or "WATCH THIS"
+    if vertical:
+        canvas = ts.sunburst((w, h), (w * 0.45, h * 0.70), variant)
+        psz = int(w * 0.88)
+        man = ts.person(expr, psz)
+        ts.clip_paste(canvas, man, int(w * 0.02), h - man.height + int(psz * 0.12))
+        icon_y = h * 0.52
+        icon_x = w * 0.80
+        text_box = (int(w * 0.06), int(h * 0.04), int(w * 0.88), int(h * 0.30))
+        pill_xy = (w * 0.5, h * 0.37)
+    else:
+        canvas = ts.sunburst((w, h), (w * 0.24, h * 0.62), variant)
+        psz = int(h * 0.70)
+        man = ts.person(expr, psz)
+        ts.clip_paste(canvas, man, int(w * 0.03), h - man.height + int(psz * 0.04))
+        icon_x, icon_y = w * 0.43, h * 0.58
+        text_box = (int(w * 0.51), int(h * 0.04), int(w * 0.45), int(h * 0.52))
+        pill_xy = (w * 0.75, h * 0.68)
+    # the topic drawing as a white sticker next to the head
+    name = art.find_icon(icon or "bulb")
+    isz = int((w * 0.30 if vertical else h * 0.34))
+    tile = _filled_icon(name, isz, variant)
+    if visual == "crossed":
+        tile = _red_x(tile)
+    ts.paste_center(canvas, ts.sticker(tile, max(6, int(10 * u))), icon_x, icon_y)
+    # lettering, slightly tilted like hand-made thumbnails
+    tx, ty, tw, th = text_box
+    lt = ts.lettering(text, (highlight or "").upper(), tw, th, language, int(170 * u),
+                      align="center" if vertical else "right")
+    lt = ts.rotate(lt, 3 if not vertical else 2)
+    lx = (w - lt.width - int(18 * u)) if not vertical else (w - lt.width) // 2
+    canvas.alpha_composite(lt, (max(int(w * 0.50) if not vertical else 0, lx), ty))
+    teaser = (pill_text or "").strip()[:30]
+    if teaser:
+        pl = ts.rotate(ts.pill(teaser, int(66 * u), language), 3)
+        ts.paste_center(canvas, pl, *pill_xy)
+    return _save(canvas, out)
+
+
+def _render_compare(kind, text, icon, good_label, bad_label, out, language, variant) -> Path:
+    from . import doodle_art as art
+    from . import thumb_style as ts
+
+    w, h = KINDS[kind]
+    u = min(w, h) / 720
+    vertical = h > w * 1.2
+    canvas = ts.split_dark((w, h))
+    text = re.sub(r"\s+", " ", (text or "").upper()).strip()[:40] or "YOUR BODY ON..."
+    lt = ts.lettering(text, "", int(w * 0.90), int(h * (0.18 if vertical else 0.24)), language, int(120 * u),
+                      align="center", max_lines=2, all_white=True)
+    canvas.alpha_composite(lt, ((w - lt.width) // 2, int(h * 0.02)))
+    name = art.find_icon(icon or "brain")
+    isz = int(w * 0.52) if vertical else int(h * 0.50)
+    obj = ts.split_grey(_filled_icon(name, isz, variant), variant)
+    obj = ts.glow(obj, (255, 255, 255), max(8, int(16 * u)), 1.3)
+    ocy = h * (0.42 if vertical else 0.50)
+    ts.paste_center(canvas, obj, w / 2, ocy)
+    ts.sparkles(canvas, [(int(w * 0.33), int(h * 0.30)), (int(w * 0.38), int(h * 0.25)), (int(w * 0.32), int(h * 0.55))],
+                int(14 * u))
+    psz = int(w * 0.46) if vertical else int(h * 0.62)
+    happy = ts.glow(ts.person("happy", psz, sweat=False), (60, 220, 110), int(14 * u))
+    tired = ts.glow(ts.person("tired", psz, sweat=False), (240, 70, 60), int(14 * u))
+    ts.clip_paste(canvas, happy, -int(psz * 0.06), h - happy.height + int(psz * 0.14))
+    ts.clip_paste(canvas, tired, w - tired.width + int(psz * 0.06), h - tired.height + int(psz * 0.14))
+    ts.zzz(canvas, int(w - psz * 0.75), int(h - psz * 1.05), u)
+    ph = int(78 * u)
+    g = ts.pill((good_label or "GOOD").upper()[:14], ph, language, fill=GREEN_PILL_RGB, color=(255, 255, 255), kind="title")
+    b = ts.pill((bad_label or "BAD").upper()[:14], ph, language, fill=RED_PILL_RGB, color=(255, 255, 255), kind="title")
+    py = h * (0.66 if vertical else 0.85)
+    ts.paste_center(canvas, g, w * (0.30 if vertical else 0.355), py)
+    ts.paste_center(canvas, b, w * (0.70 if vertical else 0.645), py)
+    return _save(canvas, out)
+
+
+GREEN_PILL_RGB = (42, 160, 84)
+RED_PILL_RGB = (214, 48, 44)
+
+
+def _render_panel(kind: str, text: str, icon: str, good_label: str, bad_label: str, out: Path,
+                  language: str = "en", variant: int = 0, pill: str = "", highlight: str = "",
+                  visual: str = "", expression: str = "") -> Path:
     """Sketch-panel thumbnail: paper sketch on one side, yellow panel with big hand lettering, teaser pill."""
     size = KINDS[kind]
     w, h = size
