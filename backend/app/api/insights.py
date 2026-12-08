@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from ..services import billing
 from ..db.models import Channel, ChannelInsight, SocialAccount
 from ..services import channel_insights as svc
 from ..services.common import audit
@@ -66,6 +67,8 @@ class RunIn(BaseModel):
 
 @router.post("/insights/run")
 def run(body: RunIn, ctx: Ctx = Depends(editor)):
+    billing.check(ctx.db, ctx.org_id, "ai_generations")
+    billing.consume(ctx.db, ctx.org_id, "ai_generations")  # the analysis runs in the background
     acc = ctx.db.get(SocialAccount, body.social_account_id)
     if not acc or acc.status != "connected":
         raise HTTPException(404, "Connected account not found")

@@ -73,3 +73,20 @@ def email_code(to: str) -> str:
 def signup_body(email: str, password: str = "correct horse 123", **kw) -> dict:
     return {"first_name": "Test", "last_name": "User", "account_type": "individual", "country": "SA",
             "email": email, "password": password, **kw}
+
+
+# ---------------------------------------------------------------------------------- plans
+# Most tests exercise features, not quotas: give the Free plan room. test_billing.py tests the limits on its
+# own plan.
+ROOMY = {"videos_per_month": 10_000, "ai_generations_per_month": 10_000, "channels": 100, "social_accounts": 100,
+         "team_members": 100, "storage_gb": 10_000, "scheduled_publishing": True, "auto_publishing": True}
+
+
+@pytest.fixture(autouse=True)
+def roomy_free_plan(database):
+    from sqlalchemy import update
+    from app.db.models import Plan
+    from app.db.session import system_session
+    with system_session() as s:
+        s.execute(update(Plan).where(Plan.id == "free").values(limits=ROOMY))
+    yield

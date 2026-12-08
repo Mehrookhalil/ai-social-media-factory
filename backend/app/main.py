@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from .api import accounts, auth, channels, content, insights, publishing, system, team, videos
+from .api import accounts, auth, billing, channels, content, insights, publishing, system, team, videos
 from .api.deps import COOKIE_NAME
 from .core.config import get_settings
 from .core.security import ConfigError
@@ -41,7 +41,7 @@ async def config_error(_: Request, exc: ConfigError):
 
 
 for r in (auth.router, channels.router, content.router, videos.router, publishing.router, accounts.router, system.router,
-          insights.router, team.router):
+          insights.router, team.router, billing.router):
     app.include_router(r, prefix="/api")
 
 
