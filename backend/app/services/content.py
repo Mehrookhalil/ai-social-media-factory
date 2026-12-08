@@ -430,7 +430,8 @@ def build_metadata(s: Session, org: Organization, channel: Channel, cs: ChannelS
     chapter_list = mr.chapters((video.meta or {}).get("chapters") or [], float(video.duration_sec or 0) or None)
     m = mr.assemble(data, title_fallback=script.title, hook_fallback=script.hook, channel_name=channel.name,
                     chapter_list=chapter_list, sources=script.sources or [], disclaimer=disclaimer,
-                    default_hashtags=cs.default_hashtags, cta="")
+                    default_hashtags=cs.default_hashtags, cta="",
+                    sketch=(script.meta or {}).get("style") == "doodle")
     if credits:
         m["youtube_description"] = (m["youtube_description"] + "\n\n" + credits)[: LIMITS["youtube_desc"]]
     keywords = m["tags"][:8] or [str(k)[:40] for k in cc.tokens(script.title)[:8]]

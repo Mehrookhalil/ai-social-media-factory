@@ -40,6 +40,10 @@ first). facebook_caption: 2-3 short lines for a Facebook post with 1-2 emojis. t
 characters. NEVER invent statistics, studies or sources. Output JSON only."""
 
 
+def _has_emoji(t: str) -> bool:
+    return any(ord(ch) >= 0x2600 for ch in t)
+
+
 def _c(x) -> str:
     return re.sub(r"\s+", " ", str(x or "")).strip()
 
@@ -97,11 +101,15 @@ def hashtag(t: str) -> str:
 
 
 def assemble(d: dict, *, title_fallback: str, hook_fallback: str, channel_name: str, chapter_list,
-             sources: list[dict], disclaimer: str, default_hashtags: list[str], cta: str) -> dict:
+             sources: list[dict], disclaimer: str, default_hashtags: list[str], cta: str,
+             sketch: bool = False) -> dict:
     """Returns {"titles", "youtube_description", "facebook_description", "hashtags", "fb_hashtags",
     "tags", "tiktok", "category"}."""
     titles = [t for t in (_c(x)[:100] for x in (d.get("titles") or [])) if t][:3] or [title_fallback[:100]]
     hook = _c(d.get("hook")) or hook_fallback
+    if sketch:  # the Bodyscribe signature: a pencil at the end of every title and the hook
+        titles = [t if _has_emoji(t) or len(t) > 96 else f"{t} ✏️" for t in titles]
+        hook = hook if "✏" in hook else f"{hook} ✏️"
     learn = [_c(x).lstrip("✅-• ").strip() for x in (d.get("learn") or []) if _c(x)][:7]
     question = _c(d.get("question"))
     channel_tag = hashtag(channel_name)
@@ -121,7 +129,10 @@ def assemble(d: dict, *, title_fallback: str, hook_fallback: str, channel_name: 
     engage = []
     if question:
         engage.append(f"💬 {question} 👇")
-    engage.append(f"🔔 Subscribe to {channel_name} for more" if channel_name else "🔔 Subscribe for more")
+    if sketch:
+        engage.append(f"🔔 Subscribe to {channel_name or 'the channel'} for a new sketch every week")
+    else:
+        engage.append(f"🔔 Subscribe to {channel_name} for more" if channel_name else "🔔 Subscribe for more")
     engage.append("📌 Save this and share it with someone who needs it")
     if cta:
         engage.append(cta)
@@ -145,7 +156,8 @@ def assemble(d: dict, *, title_fallback: str, hook_fallback: str, channel_name: 
     fb_desc = "\n\n".join(fb_parts)[:5000]
 
     tags, total = [], 0
-    for t in (d.get("tags") or []):
+    extra = ["whiteboard animation", "explained in sketches", _c(channel_name).lower()] if sketch else []
+    for t in list(d.get("tags") or []) + extra:
         t = _c(t).lower().strip("#")[:60]
         if t and t not in tags and total + len(t) + 1 <= 480:
             tags.append(t)
