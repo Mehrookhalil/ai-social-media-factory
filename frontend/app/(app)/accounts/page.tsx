@@ -11,8 +11,63 @@ const CONNECT = [
   { key: "youtube", label: "YouTube", note: "Google OAuth · YouTube Data API v3" },
   { key: "facebook", label: "Facebook Pages", note: "Meta Login · needs the “Manage everything on your Page” use case" },
   { key: "instagram", label: "Instagram", note: "Meta Login · needs the Instagram use case and a Professional account linked to a Page" },
-  { key: "tiktok", label: "TikTok", note: "Login Kit · Content Posting API (Direct Post)" },
+  { key: "tiktok", label: "TikTok", note: "Login Kit · Content Posting API (direct post or draft to the TikTok app)" },
 ];
+const LABEL: Record<string, string> = { youtube: "YouTube", facebook: "Facebook", instagram: "Instagram", tiktok: "TikTok" };
+
+/** What works right now on each platform, and what to do about anything that doesn't. */
+function IntegrationStatus({ onConnect }: { onConnect: (p: string) => void }) {
+  const { data, error } = useApi<any>("/integrations");
+  if (error) return <ErrorBox error={error} />;
+  if (!data) return null;
+  return (
+    <Card title="Integration status" className="mb-6">
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        {data.platforms.map((p: any) => (
+          <div key={p.platform} className="rounded-xl border border-line p-3 text-sm">
+            <div className="mb-1 flex items-center justify-between font-semibold">{LABEL[p.platform]}
+              {!p.app_configured ? <Badge color="gray">not set up</Badge> : p.needs_attention ? <Badge color="amber">{p.needs_attention} need attention</Badge> : p.accounts.length ? <Badge color="green">working</Badge> : <Badge color="gray">no accounts</Badge>}
+            </div>
+            {!p.app_configured && <p className="text-xs text-mute">The platform administrator has not added the {LABEL[p.platform]} app keys yet, so connecting is not possible.</p>}
+            {p.app_configured && !p.approval.approved && <p className="text-xs text-amber-600">{p.approval.without}</p>}
+            <ul className="mt-2 space-y-2">
+              {p.accounts.map((a: any) => (
+                <li key={a.id} className="text-xs">
+                  <div className="flex items-center gap-2"><span className="font-medium">{a.name}</span><Badge>{a.state}</Badge></div>
+                  {a.message && <div className="text-mute">{a.message}</div>}
+                  {a.awaiting_you > 0 && <div className="text-amber-600">{a.awaiting_you} post(s) waiting for you to finish in the app</div>}
+                  {a.failed_last_7_days > 0 && <div className="text-red-500">{a.failed_last_7_days} failed post(s) this week, see <a className="underline" href="/queue">Queue</a></div>}
+                  {["reconnect", "connect"].includes(a.action) && <button className="mt-1 text-brand underline" onClick={() => onConnect(p.platform)}>Reconnect</button>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+/** Platform administrator: record which platform approvals the app has, so customers see accurate limits. */
+function AdminApprovals() {
+  const { data, reload } = useApi<any>("/admin/integrations/approvals");
+  const { run } = useAction();
+  if (!data) return null;
+  return (
+    <Card title="Platform approvals (administrator)" className="mt-6">
+      <p className="mb-3 text-xs text-mute">Tick each one only after the platform has approved it. Customers see the limits that apply until then. Full steps are in docs/PLATFORMS.md.</p>
+      <div className="space-y-4">
+        {Object.entries(data.approvals).map(([k, a]: [string, any]) => (
+          <div key={k}>
+            <Toggle checked={!!data.values[a.flag]} label={a.label}
+              onChange={async (v) => (await run(a.flag, () => api.put("/admin/integrations/approvals", { [a.flag]: v }), "Saved")) && reload()} />
+            <p className="ml-12 text-xs text-mute">{a.how}</p>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
 
 function Banner() {
   const q = useSearchParams();
@@ -45,6 +100,7 @@ export default function AccountsPage() {
       <PageHeader title="Social Accounts" subtitle="Accounts are authorized with each platform's official OAuth. Tokens are encrypted on the server and never sent to the browser." />
       <Suspense><Banner /></Suspense>
       <ErrorBox error={error} />
+      <IntegrationStatus onConnect={connect} />
       <div className="mb-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {CONNECT.map((c) => (
           <Card key={c.key}>
@@ -88,6 +144,7 @@ export default function AccountsPage() {
           </div>
         )}
       </Card>
+      {me?.is_superadmin && <AdminApprovals />}
       {cfg && (
         <Modal open onClose={() => setCfg(null)} title={`Settings · ${cfg.name}`}>
           <div className="space-y-4">
@@ -104,6 +161,11 @@ export default function AccountsPage() {
                   {["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"].map((p) => <option key={p}>{p}</option>)}
                 </select>
               </Field>
+              <Field label="How to post" hint="A draft lands in your TikTok inbox: you pick sounds and privacy and post from the TikTok app. Works before the app passes TikTok's audit.">
+                <select className="input" value={cfg.meta?.post_mode || "direct"} onChange={(e) => setCfg({ ...cfg, meta: { ...cfg.meta, post_mode: e.target.value } })}>
+                  <option value="direct">Post directly</option><option value="inbox">Send as draft to the TikTok app</option>
+                </select>
+              </Field>
               <Toggle checked={cfg.meta?.require_confirmation !== false} onChange={(v) => setCfg({ ...cfg, meta: { ...cfg.meta, require_confirmation: v } })} label="Ask me to confirm privacy for each post (required by TikTok's guidelines for public apps)" />
               <Toggle checked={!!cfg.meta?.audited} onChange={(v) => setCfg({ ...cfg, meta: { ...cfg.meta, audited: v } })} label="My TikTok app has passed the Content Posting audit" />
             </>)}
@@ -113,7 +175,7 @@ export default function AccountsPage() {
               <button className="btn btn-primary" onClick={async () => {
                 const m = cfg.meta || {};
                 const body = cfg.platform === "youtube" ? { privacy: m.privacy || "public" } : cfg.platform === "tiktok"
-                  ? { privacy_level: m.privacy_level || "SELF_ONLY", require_confirmation: m.require_confirmation !== false, audited: !!m.audited } : {};
+                  ? { privacy_level: m.privacy_level || "SELF_ONLY", require_confirmation: m.require_confirmation !== false, audited: !!m.audited, post_mode: m.post_mode || "direct" } : {};
                 if (await run("cfg", () => api.put(`/accounts/${cfg.id}/settings`, body), "Saved")) { setCfg(null); reload(); }
               }}>Save</button>
             </div>

@@ -18,10 +18,10 @@ import uuid
 from sqlalchemy import or_, select, text
 
 from ..core.config import get_settings
-from ..db.models import Organization, SystemHeartbeat, Task
+from ..db.models import Organization, SocialAccount, SystemHeartbeat, Task
 from ..db.session import system_session
 from ..pipeline.produce import produce
-from ..services import channel_insights, content_batch
+from ..services import channel_insights, content_batch, integrations
 from ..services.analytics import collect_for_org
 from ..services.common import notify, org_settings
 from ..services.publishing import claim_due_jobs, publish_job
@@ -55,6 +55,13 @@ def scheduler_tick(now: dt.datetime | None = None) -> dict:
             key = f"analytics:{org.id}:{bucket}"
             if not s.scalar(select(Task.id).where(Task.idempotency_key == key)):
                 s.add(Task(org_id=org.id, kind="collect_analytics", idempotency_key=key, max_attempts=1))
+        # Once a day per workspace with connected accounts: refresh tokens, catch revoked access early.
+        day = now.date().isoformat()
+        has_accounts = select(SocialAccount.org_id).where(SocialAccount.status == "connected").distinct()
+        for org_id in s.scalars(has_accounts):
+            key = f"check_accounts:{org_id}:{day}"
+            if not s.scalar(select(Task.id).where(Task.idempotency_key == key)):
+                s.add(Task(org_id=org_id, kind="check_accounts", idempotency_key=key, max_attempts=1))
     return {"planned": planned}
 
 
@@ -65,7 +72,7 @@ def claim_task() -> Task | None:
         q = (select(Task).join(Organization, Organization.id == Task.org_id)
              .where(Task.status == "queued", Task.run_at <= dt.datetime.now(dt.UTC),
                     or_(Organization.automation_paused.is_(False),
-                        Task.kind.in_(("collect_analytics", "channel_analysis"))))
+                        Task.kind.in_(("collect_analytics", "channel_analysis", "check_accounts"))))
              .order_by(Task.run_at).limit(1).with_for_update(skip_locked=True, of=Task))
         t = s.scalar(q)
         if not t:
@@ -94,6 +101,10 @@ def run_task(t: Task) -> None:
             raise
     elif t.kind == "content_batch":
         content_batch.run(t.id, t.org_id, p)
+    elif t.kind == "check_accounts":
+        with system_session() as s:
+            res = integrations.check_accounts(s, t.org_id)
+            log.info("account check %s: %s", t.org_id, res)
     elif t.kind == "collect_analytics":
         with system_session() as s:
             res = collect_for_org(s, t.org_id)

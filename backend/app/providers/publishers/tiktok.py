@@ -5,6 +5,12 @@
 * Chunks: 5-64 MB (last chunk up to 128 MB); files < 5 MB upload whole; sequential.
 * TikTok's content-sharing guidelines require the user to choose the privacy level for each post,
   so the factory asks for a one-click confirmation in the Publishing Queue by default.
+
+Two posting modes (account setting "post_mode", or per post option "tiktok_mode"):
+* "direct": Direct Post (scope video.publish). Public posting needs TikTok's Direct Post audit.
+* "inbox":  Upload as a draft (scope video.upload). The video lands in the creator's TikTok inbox; they
+  finish the caption, privacy and posting inside the TikTok app. No privacy confirmation here.
+  The job waits ("awaiting_user") until TikTok reports the post as complete.
 """
 from __future__ import annotations
 
@@ -15,6 +21,7 @@ from .base import FatalError, PublishContext, PublishOutcome, RetryableError, ra
 API = "https://open.tiktokapis.com/v2"
 MIN_CHUNK, MAX_CHUNK = 5 * 1024 * 1024, 64 * 1024 * 1024
 CHUNK = 10 * 1024 * 1024
+INBOX_POLL_SEC = 30 * 60
 
 
 def _h(token: str) -> dict:
@@ -56,29 +63,50 @@ def chunk_plan(size: int) -> tuple[int, int]:
     return chunk, count
 
 
+def post_mode(ctx: PublishContext) -> str:
+    mode = ctx.options.get("tiktok_mode") or ctx.account_meta.get("post_mode") or "direct"
+    return mode if mode in ("direct", "inbox") else "direct"
+
+
 def publish(ctx: PublishContext) -> PublishOutcome:
     st = ctx.state
     if st.get("publish_id") and st.get("uploaded"):
         return _status(ctx)
-    info = creator_info(ctx.access_token)
-    privacy = ctx.options.get("privacy_level") or ctx.account_meta.get("privacy_level") or "SELF_ONLY"
-    if privacy not in info.get("privacy_level_options", []):
-        raise FatalError(f"TikTok privacy '{privacy}' not allowed for this creator; options: "
-                         f"{info.get('privacy_level_options')}")
-    max_dur = info.get("max_video_post_duration_sec")
-    if max_dur and ctx.duration > max_dur:
-        raise FatalError(f"Video is {ctx.duration:.0f}s but this TikTok account allows {max_dur}s")
     size = ctx.video_path.stat().st_size
     chunk, count = chunk_plan(size)
-    body = {"post_info": {"title": ctx.description[:2200], "privacy_level": privacy,
-                          "disable_comment": bool(info.get("comment_disabled")) or bool(ctx.options.get("disable_comment")),
-                          "disable_duet": bool(info.get("duet_disabled")), "disable_stitch": bool(info.get("stitch_disabled")),
-                          "video_cover_timestamp_ms": 800, "is_aigc": True,
-                          "brand_content_toggle": False, "brand_organic_toggle": False},
-            "source_info": {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk,
-                            "total_chunk_count": count}}
-    data = _check(httpx.post(f"{API}/post/publish/video/init/", headers=_h(ctx.access_token), json=body, timeout=60))
+    source = {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk, "total_chunk_count": count}
+    if post_mode(ctx) == "inbox":
+        data = _check(httpx.post(f"{API}/post/publish/inbox/video/init/", headers=_h(ctx.access_token),
+                                 json={"source_info": source}, timeout=60))
+        st["mode"] = "inbox"
+        privacy = None
+    else:
+        info = creator_info(ctx.access_token)
+        privacy = ctx.options.get("privacy_level") or ctx.account_meta.get("privacy_level") or "SELF_ONLY"
+        if privacy not in info.get("privacy_level_options", []):
+            raise FatalError(f"TikTok privacy '{privacy}' not allowed for this creator; options: "
+                             f"{info.get('privacy_level_options')}")
+        max_dur = info.get("max_video_post_duration_sec")
+        if max_dur and ctx.duration > max_dur:
+            raise FatalError(f"Video is {ctx.duration:.0f}s but this TikTok account allows {max_dur}s")
+        body = {"post_info": {"title": ctx.description[:2200], "privacy_level": privacy,
+                              "disable_comment": bool(info.get("comment_disabled")) or bool(ctx.options.get("disable_comment")),
+                              "disable_duet": bool(info.get("duet_disabled")), "disable_stitch": bool(info.get("stitch_disabled")),
+                              "video_cover_timestamp_ms": 800, "is_aigc": True,
+                              "brand_content_toggle": False, "brand_organic_toggle": False},
+                "source_info": source}
+        data = _check(httpx.post(f"{API}/post/publish/video/init/", headers=_h(ctx.access_token), json=body, timeout=60))
+        st["mode"] = "direct"
     st["publish_id"], upload_url = data["publish_id"], data["upload_url"]
+    _upload(ctx, upload_url, size, chunk, count)
+    st["uploaded"] = True
+    if privacy:
+        st["privacy_level"] = privacy
+    return _status(ctx)
+
+
+def _upload(ctx: PublishContext, upload_url: str, size: int, chunk: int, count: int) -> None:
+    st = ctx.state
     with open(ctx.video_path, "rb") as f:
         for i in range(count):
             start = i * chunk
@@ -96,8 +124,6 @@ def publish(ctx: PublishContext) -> PublishOutcome:
                 st.pop("publish_id", None)
                 raise_for(r, "TikTok")
                 raise RetryableError(f"TikTok chunk upload returned {r.status_code}")
-    st["uploaded"], st["privacy_level"] = True, privacy
-    return _status(ctx)
 
 
 def _status(ctx: PublishContext) -> PublishOutcome:
@@ -115,6 +141,11 @@ def _status(ctx: PublishContext) -> PublishOutcome:
         url = f"https://www.tiktok.com/@{user}/video/{post_id}" if post_id and user else None
         return PublishOutcome("published", post_id or st["publish_id"], url, state=st,
                               note="" if url else "Published privately (no public post id returned).")
+    if status == "SEND_TO_USER_INBOX":
+        # The draft is in the creator's TikTok inbox. Only they can post it, from the TikTok app.
+        return PublishOutcome("awaiting_user", None, None, state=st, check_after_sec=INBOX_POLL_SEC,
+                              note="Draft sent to your TikTok inbox. Open the TikTok app (notifications) to "
+                                   "finish and post it.")
     return PublishOutcome("processing", None, None, state=st, check_after_sec=45, note=f"TikTok status {status}")
 
 

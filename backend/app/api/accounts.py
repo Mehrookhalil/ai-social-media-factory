@@ -23,7 +23,7 @@ PERMISSIONS_EXPLAINED = {
                  "pages_show_list: list your Pages"],
     "instagram": ["instagram_content_publish: publish Reels", "instagram_manage_insights: metrics",
                   "instagram_basic: account info"],
-    "tiktok": ["video.publish: direct post", "video.list: video metrics", "user.info.basic/stats: profile & followers"],
+    "tiktok": ["video.publish: direct post", "video.upload: send drafts to your TikTok inbox", "video.list: video metrics", "user.info.basic/stats: profile & followers"],
 }
 
 
@@ -78,6 +78,7 @@ class AccountSettingsIn(BaseModel):
     privacy: str | None = Field(default=None, pattern="^(public|unlisted|private)$")              # YouTube
     privacy_level: str | None = Field(default=None, pattern="^(PUBLIC_TO_EVERYONE|MUTUAL_FOLLOW_FRIENDS|FOLLOWER_OF_CREATOR|SELF_ONLY)$")
     require_confirmation: bool | None = None                                                      # TikTok
+    post_mode: str | None = Field(default=None, pattern="^(direct|inbox)$")                       # TikTok
     audited: bool | None = None
 
 

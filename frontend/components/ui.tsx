@@ -52,7 +52,8 @@ const BADGE: Record<string, string> = {
 const STATUS_COLOR: Record<string, string> = {
   published: "green", connected: "green", approved: "green", ready: "green", done: "green", passed: "green",
   failed: "red", error: "red", revoked: "red", rejected: "red", expired: "red",
-  held: "amber", needs_review: "amber", awaiting_manual: "amber", warning: "amber",
+  held: "amber", needs_review: "amber", awaiting_manual: "amber", warning: "amber", awaiting_user: "amber",
+  expiring: "amber", action_required: "amber", disconnected: "gray",
   scheduled: "blue", processing: "blue", rendering: "blue", running: "blue", queued: "gray", new: "purple",
   cancelled: "gray", draft: "gray", used: "gray",
 };
