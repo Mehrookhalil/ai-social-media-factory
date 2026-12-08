@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from ..db.models import Caption, Channel, ChannelSettings, ContentTopic, Organization, Script, Video
 from ..providers.llm.base import LLMError, LLMResult
 from . import content_checks as cc
-from . import doodle_script
+from . import doodle_script, fitness_script
 from . import metadata_rich as mr
 from . import niches
 from .common import record_usage
@@ -206,10 +206,11 @@ def generate_doodle_script(s: Session, org: Organization, channel: Channel, cs: 
     def call(system, prompt, schema, operation):
         return _llm_call(s, org, cs, system, prompt, operation, schema=schema)
 
+    writer = fitness_script if channel.video_style == "fitness3d" else doodle_script
     last_err = None
     for attempt in range(2):
         try:
-            d = doodle_script.generate(call, channel, cs, topic, LANG_NAMES.get(channel.language, channel.language),
+            d = writer.generate(call, channel, cs, topic, LANG_NAMES.get(channel.language, channel.language),
                                        src_txt, secs, on_step=on_step)
         except ValueError as exc:
             last_err = str(exc)
@@ -229,7 +230,8 @@ def generate_doodle_script(s: Session, org: Organization, channel: Channel, cs: 
         topic.status = "used"
         s.flush()
         return script
-    raise ContentError(f"Could not write a whiteboard script ({last_err})")
+    raise ContentError(f"Could not write a {'workout' if writer is fitness_script else 'whiteboard'} script "
+                       f"({last_err})")
 
 
 def generate_script(s: Session, org: Organization, channel: Channel, cs: ChannelSettings,
@@ -239,7 +241,7 @@ def generate_script(s: Session, org: Organization, channel: Channel, cs: Channel
     target_sec overrides the channel's length; tone overrides the channel's tone."""
     research_note = ensure_research(s, org, channel, cs, topic) if research else None
     tone = tone or channel.tone or None
-    if channel.video_style == "doodle":
+    if channel.video_style in ("doodle", "fitness3d"):
         script = generate_doodle_script(s, org, channel, cs, topic, on_step=on_step, target_sec=target_sec,
                                         tone=tone, instruction=instruction)
     else:
@@ -421,7 +423,7 @@ def build_metadata(s: Session, org: Organization, channel: Channel, cs: ChannelS
         data = {}
 
     disclaimer = cs.disclaimer or (cc.DEFAULT_FINANCE_DISCLAIMER if (script.checks or {}).get("needs_disclaimer") else "")
-    if not disclaimer and (script.meta or {}).get("style") == "doodle":
+    if not disclaimer and (script.meta or {}).get("style") in ("doodle", "fitness3d"):
         n = (channel.niche or "").lower()
         if any(w in n for w in ("health", "body", "medical", "fitness", "nutrition", "sleep", "diet")):
             disclaimer = ("This video is for educational purposes only and is not medical advice. "

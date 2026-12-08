@@ -8,6 +8,7 @@ import { useTz } from "@/components/me";
 
 const STYLES: [string, string][] = [
   ["doodle", "✏️ Whiteboard / pencil sketch (cartoon)"],
+  ["fitness3d", "💪 3D fitness mannequin"],
   ["faceless", "Faceless (stock footage)"],
   ["animated", "Animated (kinetic text, charts)"],
   ["realistic", "Realistic AI visuals"],

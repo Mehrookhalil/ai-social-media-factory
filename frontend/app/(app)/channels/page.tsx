@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Film, History, Pencil, PenLine, Play, Plus, Settings2, Trash2, Upload, Link2 } from "lucide-react";
+import { Dumbbell, Film, History, Pencil, PenLine, Play, Plus, Settings2, Trash2, Upload, Link2 } from "lucide-react";
 import { api, fileUrl, fmtDate } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { Badge, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Toggle, useAction } from "@/components/ui";
@@ -109,6 +109,10 @@ export default function ChannelsPage() {
                   <button className="btn btn-ghost" title="Hand-drawn pencil sketches, 16:9, 3-5 minutes with chapters, Michael's voice" disabled={busy === "ps" + c.id}
                     onClick={async () => { if (await run("ps" + c.id, () => api.put(`/channels/${c.id}/preset`, { preset: "pencil_sketch" }), "Pencil-sketch style on: 16:9, 3-5 min, Michael's voice")) reload(); }}>
                     <PenLine className="h-4 w-4" />Pencil-sketch style</button>}
+                {c.video_style !== "fitness3d" &&
+                  <button className="btn btn-ghost" title="3D training mannequin doing each exercise, glowing muscles, pop-up captions. 9:16 Shorts, 30-60 s, Michael's voice" disabled={busy === "f3" + c.id}
+                    onClick={async () => { if (await run("f3" + c.id, () => api.put(`/channels/${c.id}/preset`, { preset: "fitness_3d" }), "3D fitness style on: 9:16 Shorts, 30-60 s. For long YouTube workouts pick the \"3D fitness workout (long)\" video template.")) reload(); }}>
+                    <Dumbbell className="h-4 w-4" />3D fitness style</button>}
                 <label className="btn btn-ghost cursor-pointer">
                   {busy === "logo" + c.id ? <Spinner /> : <Upload className="h-4 w-4" />}Logo
                   <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && uploadLogo(c, e.target.files[0])} />
@@ -170,6 +174,7 @@ export default function ChannelsPage() {
             <Field label="Video style" hint="Whiteboard cartoon explainer: like a hand-drawn explainer with a pencil drawing each idea. Works in every size; for long YouTube videos pick 16:9 and 2 to 4 minutes in Settings.">
               <select className="input" value={edit.video_style} onChange={(e) => setEdit({ ...edit, video_style: e.target.value })}>
                 <option value="doodle">✏️ Whiteboard / pencil sketch cartoon explainer (like the sleep video)</option>
+                <option value="fitness3d">💪 3D fitness mannequin (exercises with glowing muscles)</option>
                 <option value="faceless">Faceless (stock footage + voiceover)</option>
                 <option value="animated">Animated (kinetic text, charts)</option>
                 <option value="realistic">Realistic AI visuals (local Stable Diffusion)</option>
@@ -270,7 +275,7 @@ function SettingsModal({ channel, onClose }: { channel: Channel; onClose: () => 
         </Field>
         <Field label="Thumbnail template">
           <select className="input" value={s.thumbnail_template} onChange={(e) => setS({ ...s, thumbnail_template: e.target.value })}>
-            {["cartoon", "bold", "split", "minimal", "headline"].map((t) => <option key={t} value={t}>{t === "cartoon" ? "cartoon (paper sketch + yellow text panel)" : t}</option>)}
+            {["cartoon", "fitness3d", "bold", "split", "minimal", "headline"].map((t) => <option key={t} value={t}>{t === "cartoon" ? "cartoon (paper sketch + yellow text panel)" : t === "fitness3d" ? "3D fitness (mannequin close-up + big text)" : t}</option>)}
           </select>
         </Field>
         <div className="md:col-span-2">

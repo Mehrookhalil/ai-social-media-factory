@@ -43,7 +43,7 @@ class RenderSpec:
     scenes: list[dict]
     language: str
     aspect: str
-    mode: str                       # faceless | animated | realistic | doodle
+    mode: str                       # faceless | animated | realistic | doodle | fitness3d
     voice_id: str
     speed: float = 1.0
     brand: dict = field(default_factory=dict)
@@ -151,6 +151,8 @@ def render_video(spec: RenderSpec, workdir: Path, out_path: Path, visuals: Visua
         raise MediaError("Script has no scenes")
     if spec.mode == "doodle":
         return _render_doodle(spec, workdir, out_path, t_start, progress)
+    if spec.mode == "fitness3d":
+        return _render_fitness(spec, workdir, out_path, t_start, progress)
 
     # 1) narration per scene
     tts_t = time.monotonic()
@@ -358,3 +360,26 @@ def _render_doodle(spec: RenderSpec, workdir: Path, out_path: Path, t_start: flo
                         scene_durations=durs, clean_scenes=[],
                         chapters=[{"start": round(sc.start, 2), "title": sc.title, "layout": sc.layout}
                                   for sc in res.scenes])
+
+
+def _render_fitness(spec: RenderSpec, workdir: Path, out_path: Path, t_start: float, progress) -> RenderResult:
+    """3D fitness mannequin: exercises animated rep by rep, pop-up captions, generated workout beat."""
+    from . import doodle, fitness3d
+
+    res = fitness3d.render_fitness(spec.scenes, spec.language, spec.aspect, spec.voice_id, spec.speed, workdir,
+                                   spec.brand, spec.disclaimer, spec.seed, progress=progress,
+                                   watermark=spec.watermark)
+    music = None
+    if spec.music_file and spec.music_file.exists():
+        music = spec.music_file
+    elif spec.synth_music:
+        music = fitness3d._beat(workdir / "beat.wav", res.duration, bpm=96 + spec.seed % 12)
+    progress("mixing", 0.0)
+    doodle.mux(res.video_only, res.narration, music, res.duration, out_path, encode_args(21))
+    srt = out_path.with_suffix(".srt")
+    write_srt(srt, res.cues)
+    return RenderResult(path=out_path, srt_path=srt, duration=media_duration(out_path),
+                        render_seconds=time.monotonic() - t_start, tts_seconds=res.tts_seconds, attributions=[],
+                        scene_durations=[sc.dur for sc in res.scenes], clean_scenes=[],
+                        chapters=[{"start": round(sc.start, 2), "title": sc.title or sc.kind.title(),
+                                   "layout": sc.kind} for sc in res.scenes])
