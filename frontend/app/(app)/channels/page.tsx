@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { History, Pencil, Play, Plus, Settings2, Trash2, Upload, Link2 } from "lucide-react";
+import { History, Pencil, PenLine, Play, Plus, Settings2, Trash2, Upload, Link2 } from "lucide-react";
 import { api, fileUrl, fmtDate } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { Badge, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Toggle, useAction } from "@/components/ui";
@@ -97,6 +97,10 @@ export default function ChannelsPage() {
                 <button className="btn btn-ghost" onClick={() => setSettingsFor(c)}><Settings2 className="h-4 w-4" />Settings</button>
                 <button className="btn btn-ghost" onClick={() => setLinkFor(c)}><Link2 className="h-4 w-4" />Accounts</button>
                 <button className="btn btn-ghost" onClick={() => setHistoryFor(c)}><History className="h-4 w-4" />History</button>
+                {!(c.video_style === "doodle" && c.settings?.aspect_ratio === "16:9" && (c.settings?.duration_min_sec || 0) >= 180) &&
+                  <button className="btn btn-ghost" title="Hand-drawn pencil sketches, 16:9, 3-5 minutes with chapters, Michael's voice" disabled={busy === "ps" + c.id}
+                    onClick={async () => { if (await run("ps" + c.id, () => api.put(`/channels/${c.id}/preset`, { preset: "pencil_sketch" }), "Pencil-sketch style on: 16:9, 3-5 min, Michael's voice")) reload(); }}>
+                    <PenLine className="h-4 w-4" />Pencil-sketch style</button>}
                 <label className="btn btn-ghost cursor-pointer">
                   {busy === "logo" + c.id ? <Spinner /> : <Upload className="h-4 w-4" />}Logo
                   <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && uploadLogo(c, e.target.files[0])} />

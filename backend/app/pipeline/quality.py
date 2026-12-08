@@ -12,7 +12,8 @@ from .media import SIZES, probe
 PLATFORM_RULES = {
     "youtube": {"min": 1, "max": 12 * 3600, "max_bytes": 256 * 1024 ** 3},
     "tiktok": {"min": 3, "max": 600, "max_bytes": 4 * 1024 ** 3},
-    "facebook": {"min": 3, "max": 90, "max_bytes": 1024 ** 3, "aspect": "9:16"},   # Page Reels
+    # 9:16 up to 90 s goes up as a Reel, anything else (e.g. 16:9, 3-5 min) as a normal Page video
+    "facebook": {"min": 3, "max": 20 * 60, "max_bytes": 1024 ** 3},
     "instagram": {"min": 3, "max": 15 * 60, "max_bytes": 300 * 1024 ** 2},         # Reels
 }
 

@@ -10,6 +10,7 @@ Older or hand-written scenes with only "narration" still render: lines, title an
 """
 from __future__ import annotations
 
+import math
 import random
 import re
 import subprocess
@@ -18,6 +19,7 @@ import wave
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -44,6 +46,10 @@ MUTED = (150, 146, 138)
 RECAP_COLORS = [PURPLE, ORANGE, RED, BLUE, (30, 130, 130)]
 
 LEAD = 0.45      # paper is blank, title + drawing start before the voice
+PULSE = 0.45     # length of the small "pop" a drawing gives when a new point is spoken
+BOB_PERIOD = 3.2  # seconds per gentle up-and-down float of a finished drawing
+HAND_TRAVEL = 0.9  # the hand glides between drawings when the gap is shorter than this
+HAND_IN = 0.35    # hand slides in from / out to the bottom edge
 GAP = 0.22       # breath between lines
 TAIL = 0.6       # hold after the last line
 FADE = 0.3       # clear the page before the next scene
@@ -238,8 +244,39 @@ class El:
     size: int = 0
     seed: int = 0
     fill_dur: float = 0.35
+    bob: bool = False               # icon keeps gently floating after it is drawn
+    pulses: list[float] = field(default_factory=list)  # scene times when the icon gives a small "pop"
+    follow: "El | None" = None      # starts together with another element (marker swipe under a title)
+    after: "El | None" = None       # starts once another element is fully drawn (label under a drawing)
     _final: Image.Image | None = None
     _fill: Image.Image | None = None
+    _tips: tuple | None = None
+
+    def end(self) -> float:
+        return self.start + self.dur
+
+    def dynamic(self, t: float) -> bool:
+        """True while this element changes from frame to frame at scene time t."""
+        if t <= self.start:
+            return False
+        if self.prog(t) < 1.0:
+            return True
+        return self.kind == "icon" and (self.bob or any(0 <= t - pt < PULSE for pt in self.pulses))
+
+    def tips(self) -> tuple[tuple[float, float], tuple[float, float]]:
+        """Where the pencil is when this element starts and when it ends (frame pixels)."""
+        if self._tips is None:
+            x, y = self.pos
+            if self.kind == "icon":
+                _, a = art.render_shape(self.shape, self.size, 0.004, 0.0, self.seed, supersample=1)
+                _, b = art.render_shape(self.shape, self.size, 0.996, 0.0, self.seed, supersample=1)
+                a, b = a or (self.size / 2, self.size / 2), b or (self.size / 2, self.size / 2)
+                self._tips = ((x + a[0], y + a[1]), (x + b[0], y + b[1]))
+            else:
+                h = self.tile.height if self.tile is not None else 0
+                w = self.tile.width if self.tile is not None else 0
+                self._tips = ((x, y + h * 0.75), (x + w, y + h * 0.75))
+        return self._tips
 
     def total(self) -> float:
         return self.dur + (self.fill_dur if self.kind == "icon" else 0)
@@ -293,7 +330,20 @@ def draw_el(frame: Image.Image, el: El, t: float) -> tuple[float, float] | None:
             return (x + tip[0], y + tip[1]) if tip else None
         fp = min(1.0, (t - el.start - el.dur) / el.fill_dur) if el.fill_dur > 0 else 1.0
         if fp >= 1.0:
-            frame.alpha_composite(el.final_tile(), (x, y))
+            tile = el.final_tile()
+            since = t - el.start - el.total()
+            dy = 0
+            if el.bob:
+                amp = el.size * 0.018 * min(1.0, since / 0.8)
+                dy = int(round(amp * math.sin(2 * math.pi * since / BOB_PERIOD)))
+            pulse = next((t - pt for pt in el.pulses if 0 <= t - pt < PULSE), None)
+            if pulse is not None:
+                sc = 1 + 0.06 * math.sin(math.pi * pulse / PULSE)
+                tw, th = int(tile.width * sc), int(tile.height * sc)
+                frame.alpha_composite(tile.resize((tw, th), Image.BILINEAR),
+                                      (x - (tw - tile.width) // 2, y + dy - (th - tile.height) // 2))
+            else:
+                frame.alpha_composite(tile, (x, y + dy))
         else:
             frame.alpha_composite(_with_alpha(el.fill_tile(), _ease(fp)), (x, y))
             strokes, _ = art.render_shape(el.shape, el.size, 1.0, 0.0, el.seed)
@@ -394,6 +444,38 @@ def _icon_boxes(g: Frame, count: int, layout: str) -> list[tuple[int, int, int]]
 
 
 def build_scene(sc: DScene, g: Frame, language: str, seed: int, handle: str) -> list[El]:
+    els = _scene_elements(sc, g, language, seed, handle)
+    _schedule_hand(els, sc)
+    icons = [e for e in els if e.kind == "icon"]
+    for k, e in enumerate(icons):
+        e.bob = True
+        if k == 0:  # the main drawing reacts each time a new point is spoken
+            e.pulses = [ln.start - sc.start for ln in sc.lines
+                        if ln.bullet and ln.start - sc.start > e.start + e.total() + 0.2]
+    return els
+
+
+def _schedule_hand(els: list[El], sc: DScene) -> None:
+    """One hand draws one thing at a time: queue hand-drawn elements one after another, keep them
+    inside the scene, and keep marker swipes in step with the text they sit under."""
+    latest = sc.dur - FADE - 0.25
+    free = 0.05
+    for e in sorted((e for e in els if e.hand), key=lambda e: e.start):
+        if e.start < free:
+            e.start = free
+        if e.start + e.dur > latest:
+            e.dur = max(0.25, latest - e.start)
+            if e.start + e.dur > latest:
+                e.start, e.dur = max(0.05, latest - 0.3), 0.3
+        free = e.end() + 0.08
+    for e in els:
+        if e.follow is not None:
+            e.start = max(0.0, e.follow.start - 0.05)
+        if e.after is not None:
+            e.start = min(e.after.start + e.after.total() + 0.15, max(0.1, latest - e.dur))
+
+
+def _scene_elements(sc: DScene, g: Frame, language: str, seed: int, handle: str) -> list[El]:
     els: list[El] = []
     u = g.u
     tx0, ty0, tx1, ty1 = g.text
@@ -423,7 +505,8 @@ def build_scene(sc: DScene, g: Frame, language: str, seed: int, handle: str) -> 
         if k == 0 and sc.label:
             lab = text_tile(sc.label, dfont("body", int(46 * u), language), RED if sc.layout != "section" else BLUE,
                             int(bs * 1.2), language, align="center")
-            els.append(El(start + dur + 0.2, 0.4, "wipe", (bx + bs // 2 - lab.width // 2, by + bs + int(6 * u)), lab))
+            els.append(El(start + dur + 0.2, 0.4, "wipe", (bx + bs // 2 - lab.width // 2, by + bs + int(6 * u)), lab,
+                          after=el))
 
     if sc.layout == "hook":
         k_font = dfont("title", int(66 * u), language)
@@ -435,8 +518,9 @@ def build_scene(sc: DScene, g: Frame, language: str, seed: int, handle: str) -> 
             y += kt.height + int(6 * u)
         tt = text_tile(sc.title.upper(), t_font, RED, tw, language)
         hl = _highlight(min(tw, tt.width + int(20 * u)), tt.height, seed=seed)
-        els.append(El(0.5, 0.45, "wipe", (tx0 - int(10 * u), y + int(4 * u)), hl))
-        els.append(El(0.55, 0.6, "wipe", (tx0, y), tt, hand=True))
+        title_el = El(0.15, 0.6, "wipe", (tx0, y), tt, hand=True)
+        els.append(El(0.5, 0.45, "wipe", (tx0 - int(10 * u), y + int(4 * u)), hl, follow=title_el))
+        els.append(title_el)
         y += tt.height + int(30 * u)
         b_font = dfont("body", int(56 * u), language)
         for ln in sc.lines[1:]:
@@ -478,10 +562,11 @@ def build_scene(sc: DScene, g: Frame, language: str, seed: int, handle: str) -> 
             txt = ln.bullet.upper() if last else ln.bullet
             bt = text_tile(txt, f, col, tw, language)
             t0 = ln.start - sc.start
+            item = El(t0, 0.45, "wipe", (tx0, y), bt, hand=True)
             if last:
                 hl = _highlight(min(tw, bt.width + int(16 * u)), bt.height, seed=seed + 7)
-                els.append(El(t0, 0.4, "wipe", (tx0 - int(8 * u), y + int(4 * u)), hl))
-            els.append(El(t0, 0.45, "wipe", (tx0, y), bt))
+                els.append(El(t0, 0.4, "wipe", (tx0 - int(8 * u), y + int(4 * u)), hl, follow=item))
+            els.append(item)
             y += bt.height + int(14 * u)
         return els
 
@@ -498,7 +583,7 @@ def build_scene(sc: DScene, g: Frame, language: str, seed: int, handle: str) -> 
         if tt.height <= (ty1 - ty0) * .36 or t_size <= 48:
             break
         t_size -= 6
-    els.append(El(0.12, 0.5, "wipe", (tx0, y), tt))
+    els.insert(0, El(0.1, 0.5, "wipe", (tx0, y), tt, hand=True))
     y += tt.height + int(26 * u)
     bullets = [ln for ln in sc.lines if ln.bullet]
     b_size = 56 if not g.vertical else 58
@@ -525,6 +610,31 @@ def build_scene(sc: DScene, g: Frame, language: str, seed: int, handle: str) -> 
         line = sc.lines[min(sc.stat_line, len(sc.lines) - 1)]
         els.append(El(line.start - sc.start + 0.2, 0.45, "pop", pos, st))
     return els
+
+
+def _smooth(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return x * x * (3 - 2 * x)
+
+
+def hand_glide(els: list[El], t: float, off: tuple[float, float]) -> tuple[float, float] | None:
+    """Pencil-tip position between drawings: the hand glides from where it stopped to where it starts
+    next, slides in from the bottom before the first drawing and slides out after the last one."""
+    hand = sorted((e for e in els if e.hand), key=lambda e: e.start)
+    prev = next((e for e in reversed(hand) if e.end() <= t), None)
+    nxt = next((e for e in hand if e.start > t), None)
+
+    def lerp(a, b, x):
+        x = _smooth(x)
+        return a[0] + (b[0] - a[0]) * x, a[1] + (b[1] - a[1]) * x
+
+    if prev and nxt and nxt.start - prev.end() <= HAND_TRAVEL:
+        return lerp(prev.tips()[1], nxt.tips()[0], (t - prev.end()) / max(1e-3, nxt.start - prev.end()))
+    if nxt and nxt.start - t <= HAND_IN:
+        return lerp(off, nxt.tips()[0], 1 - (nxt.start - t) / HAND_IN)
+    if prev and t - prev.end() <= HAND_IN:
+        return lerp(prev.tips()[1], off, (t - prev.end()) / HAND_IN)
+    return None
 
 
 def paper(size: tuple[int, int], seed: int = 0) -> Image.Image:
@@ -555,7 +665,9 @@ class DoodleResult:
 
 
 def render_doodle(scenes_in: list[dict], language: str, aspect: str, voice_id: str, speed: float, workdir: Path,
-                  brand: dict, disclaimer: str = "", seed: int = 0) -> DoodleResult:
+                  brand: dict, disclaimer: str = "", seed: int = 0,
+                  progress: Callable[[str, float], None] | None = None) -> DoodleResult:
+    """progress(stage, fraction) is called with stage "voice" then "drawing" (fraction 0..1)."""
     size = SIZES[aspect]
     W, H = size
     g = frame_geometry(size)
@@ -568,6 +680,7 @@ def render_doodle(scenes_in: list[dict], language: str, aspect: str, voice_id: s
     # 1) narration, line by line, so bullets appear exactly when they are spoken
     t_tts = time.monotonic()
     t = 0.0
+    n_lines, done_lines = sum(len(sc.lines) for sc in scenes), 0
     for si, sc in enumerate(scenes):
         sc.start = t
         cur = t + LEAD
@@ -576,6 +689,9 @@ def render_doodle(scenes_in: list[dict], language: str, aspect: str, voice_id: s
             ln.dur = synthesize(ln.say, voice_id, ln.wav, speed)
             ln.start = cur
             cur += ln.dur + GAP
+            done_lines += 1
+            if progress:
+                progress("voice", done_lines / n_lines)
         sc.dur = (cur - GAP + TAIL) - t
         t += sc.dur
     total = t
@@ -610,37 +726,58 @@ def render_doodle(scenes_in: list[dict], language: str, aspect: str, voice_id: s
     try:
         si = 0
         els: list[El] = build_scene(scenes[0], g, language, seed, handle)
-        cache_key, cache_img = None, None
+        base_key, base_img, base_rgb = None, None, None
         for fi in range(n_frames):
             ft = fi / FPS
             while si < len(scenes) - 1 and ft >= scenes[si].start + scenes[si].dur:
                 si += 1
                 els = build_scene(scenes[si], g, language, seed + si * 13, handle)
-                cache_key, cache_img = None, None
+                base_key = None
             sc = scenes[si]
             lt = ft - sc.start
-            fade = 1.0 - max(0.0, min(1.0, (lt - (sc.dur - FADE)) / FADE)) if si < len(scenes) - 1 else 1.0
-            key = tuple(round(e.prog(lt), 3) for e in els) + (round(fade, 3),)
-            animating = any(0.0 < k < 1.0 for k in key[:-1]) or fade < 1.0
-            if animating or key != cache_key:
-                frame = bg.copy()
-                tip = None
-                for e in els:
+            trans = max(0.0, min(1.0, (lt - (sc.dur - FADE)) / FADE)) if si < len(scenes) - 1 else 0.0
+            # finished, still elements are drawn once into a cached page; moving ones on top every frame
+            done = tuple(i for i, e in enumerate(els) if e.start < lt and not e.dynamic(lt))
+            if done != base_key:
+                base_img = bg.copy()
+                for i in done:
+                    draw_el(base_img, els[i], lt)
+                base_key, base_rgb = done, None
+            moving = [e for e in els if e.dynamic(lt)]
+            tip = None
+            frame = None
+            if moving:
+                frame = base_img.copy()
+                for e in moving:
                     tp = draw_el(frame, e, lt)
                     if tp is not None and e.hand:
                         tip = tp
-                if tip is not None:
-                    frame.alpha_composite(hand, (int(tip[0] - hand_tip[0]), int(tip[1] - hand_tip[1])))
-                rgb = frame.convert("RGB")
-                if fade < 1.0:
-                    rgb = Image.blend(bg_rgb, rgb, fade)
-                if not animating:
-                    cache_key, cache_img = key, rgb
+            if tip is not None:  # drawing: a tiny tremble keeps the hand alive
+                tip = (tip[0] + 1.6 * g.u * math.sin(ft * 23.0), tip[1] + 1.2 * g.u * math.cos(ft * 17.0))
             else:
-                rgb = cache_img
+                tip = hand_glide(els, lt, (W * 0.78, H + hand.height))
+            if tip is not None:
+                frame = frame or base_img.copy()
+                frame.alpha_composite(hand, (int(tip[0] - hand_tip[0]), int(tip[1] - hand_tip[1])))
+            if frame is None:
+                if base_rgb is None:
+                    base_rgb = base_img.convert("RGB")
+                rgb = base_rgb
+            else:
+                rgb = frame.convert("RGB")
+            if trans > 0:
+                x = _smooth(trans)
+                if si % 2 == 0:   # page fades away
+                    rgb = Image.blend(rgb, bg_rgb, x)
+                else:             # page slides off to the left, a fresh sheet underneath
+                    moved = bg_rgb.copy()
+                    moved.paste(rgb, (-int(W * x), 0))
+                    rgb = moved
             out_img = rgb.copy()
             ImageDraw.Draw(out_img).rectangle((0, 0, int(W * ft / total), bar_h), fill=ORANGE)
             writer.write(out_img)
+            if progress and fi % 15 == 0:
+                progress("drawing", fi / max(1, n_frames))
     finally:
         writer.close()
     return DoodleResult(video_only=out, narration=narration, cues=cues, duration=total, tts_seconds=tts_seconds,
