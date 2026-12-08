@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = 5.0
     scheduler_tick_seconds: float = 60.0
     global_kill_switch: bool = False          # hard stop for every org (env-level emergency stop)
+    worker_heavy_threads: int = 1             # parallel video renders per worker (2 OCPU server: keep 1)
+    worker_light_threads: int = 1             # analytics, research, account checks, script batches
+    renders_per_workspace: int = 1            # one workspace cannot occupy every render slot
+    task_lease_minutes: float = 10.0          # a running task whose lease is older than this is re-queued
 
     # Billing (Moyasar). Can also be set by the platform administrator on the Billing page (that takes priority).
     moyasar_secret_key: str = ""              # sk_test_... (sandbox) or sk_live_...

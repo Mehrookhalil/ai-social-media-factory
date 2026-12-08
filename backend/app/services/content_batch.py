@@ -22,7 +22,7 @@ MAX_BATCH = 20
 
 
 def queue(s, org_id, channel_id, count: int, duration_sec: int | None, tone: str | None, user_id=None) -> Task:
-    t = Task(org_id=org_id, kind="content_batch", max_attempts=1, idempotency_key=f"batch:{uuid.uuid4()}",
+    t = Task(org_id=org_id, kind="content_batch", max_attempts=1, priority=1, idempotency_key=f"batch:{uuid.uuid4()}",
              payload={"channel_id": str(channel_id), "count": count, "duration_sec": duration_sec, "tone": tone,
                       "requested_by": str(user_id) if user_id else None, "done": 0, "failed": 0,
                       "script_ids": [], "errors": [], "stopped": None})

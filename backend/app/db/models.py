@@ -47,6 +47,7 @@ class Organization(Base):
     automation_paused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     paused_reason: Mapped[str | None] = mapped_column(Text)
     settings: Mapped[dict] = _jsonb()
+    queue_priority: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     created_at: Mapped[dt.datetime] = _created()
     updated_at: Mapped[dt.datetime] = _updated()
 
@@ -435,6 +436,8 @@ class Task(Base):
     locked_by: Mapped[str | None] = mapped_column(Text)
     last_error: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str | None] = mapped_column(Text, unique=True)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    started_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[dt.datetime] = _created()
     finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
 

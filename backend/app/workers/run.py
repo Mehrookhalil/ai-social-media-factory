@@ -21,7 +21,7 @@ from ..core.config import get_settings
 from ..db.models import Organization, SocialAccount, SystemHeartbeat, Task
 from ..db.session import system_session
 from ..pipeline.produce import produce
-from ..services import channel_insights, content_batch, integrations
+from ..services import channel_insights, content_batch, integrations, queue
 from ..services.analytics import collect_for_org
 from ..services.common import notify, org_settings
 from ..services.publishing import claim_due_jobs, publish_job
@@ -30,6 +30,7 @@ from ..services.scheduling import plan_production
 log = logging.getLogger("factory.worker")
 WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
 stop = threading.Event()
+current: dict[str, str] = {}      # thread name -> task kind it is running (shown in the heartbeat)
 
 
 def heartbeat(name: str, **info) -> None:
@@ -47,6 +48,7 @@ def scheduler_tick(now: dt.datetime | None = None) -> dict:
     with system_session() as s:
         s.execute(text("delete from oauth_states where created_at < now() - interval '1 hour'"))
         for org in s.scalars(select(Organization)):
+            queue.sync_priority(s, org)      # plan upgrades/downgrades reach the queue order
             if org.automation_paused or get_settings().global_kill_switch:
                 continue
             planned += len(plan_production(s, org, now))
@@ -65,22 +67,13 @@ def scheduler_tick(now: dt.datetime | None = None) -> dict:
     return {"planned": planned}
 
 
-def claim_task() -> Task | None:
+def claim_task(lane: str = "heavy") -> Task | None:
     with system_session() as s:
-        s.execute(text("update tasks set status='queued', locked_at=null where status='running' "
-                       "and locked_at < now() - interval '3 hours'"))
-        q = (select(Task).join(Organization, Organization.id == Task.org_id)
-             .where(Task.status == "queued", Task.run_at <= dt.datetime.now(dt.UTC),
-                    or_(Organization.automation_paused.is_(False),
-                        Task.kind.in_(("collect_analytics", "channel_analysis", "check_accounts"))))
-             .order_by(Task.run_at).limit(1).with_for_update(skip_locked=True, of=Task))
-        t = s.scalar(q)
+        queue.recover_stale(s)
+        t = queue.claim(s, lane, WORKER_ID)
         if not t:
             return None
-        t.status, t.locked_at, t.locked_by = "running", dt.datetime.now(dt.UTC), WORKER_ID
-        t.attempts += 1
-        s.flush()          # persist the claim before detaching, or it is silently discarded
-        s.expunge(t)
+        s.expunge(t)       # the claim is committed when this block ends
         return t
 
 
@@ -117,6 +110,8 @@ def run_task(t: Task) -> None:
 def finish_task(t: Task, error: str | None) -> None:
     with system_session() as s:
         row = s.get(Task, t.id)
+        if row.status != "running" or row.locked_by != WORKER_ID:
+            return       # the lease expired and someone else owns it now: don't overwrite their result
         if error is None:
             row.status, row.finished_at, row.last_error = "done", dt.datetime.now(dt.UTC), None
         elif row.attempts < row.max_attempts:
@@ -124,13 +119,39 @@ def finish_task(t: Task, error: str | None) -> None:
             row.run_at = dt.datetime.now(dt.UTC) + dt.timedelta(minutes=5 * max(1, row.attempts))
         else:
             row.status, row.last_error, row.finished_at = "failed", error[:4000], dt.datetime.now(dt.UTC)
+            if row.kind not in queue.HEAVY_KINDS:    # video production sends its own, more specific notice
+                notify(s, row.org_id, f"{queue.LABELS.get(row.kind, row.kind)} failed",
+                       error.split("\n")[0][:500], "error", "/settings")
         row.locked_at = None
 
 
-def production_loop() -> None:
+class Lease:
+    """Renews a running task's lease every minute so a crashed worker's tasks can be told apart from long ones."""
+
+    def __init__(self, task_id):
+        self.task_id, self.done = task_id, threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        while not self.done.wait(60):
+            try:
+                with system_session() as s:
+                    queue.renew_lease(s, self.task_id)
+            except Exception:  # noqa: BLE001
+                log.exception("lease renewal failed for %s", self.task_id)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.done.set()
+
+
+def production_loop(lane: str = "heavy") -> None:
     while not stop.is_set():
         try:
-            t = claim_task()
+            t = claim_task(lane)
         except Exception:  # noqa: BLE001
             log.exception("claim failed")
             stop.wait(10)
@@ -138,13 +159,17 @@ def production_loop() -> None:
         if not t:
             stop.wait(get_settings().worker_poll_seconds)
             continue
-        log.info("task %s %s", t.kind, t.id)
+        log.info("task %s %s (lane %s)", t.kind, t.id, lane)
+        current[threading.current_thread().name] = t.kind
         err = None
         try:
-            run_task(t)
+            with Lease(t.id):
+                run_task(t)
         except Exception as exc:  # noqa: BLE001
             err = f"{exc}\n{traceback.format_exc(limit=4)}"
             log.error("task %s failed: %s", t.id, exc)
+        finally:
+            current.pop(threading.current_thread().name, None)
         finish_task(t, err)
 
 
@@ -169,7 +194,8 @@ def scheduler_loop() -> None:
     while not stop.is_set():
         try:
             scheduler_tick()
-            heartbeat("worker", threads=["scheduler", "production", "publishing"])
+            heartbeat("worker", threads=[t.name for t in threading.enumerate() if t.name.startswith(("heavy", "light",
+                      "scheduler", "publishing"))], running=dict(current))
         except Exception:  # noqa: BLE001
             log.exception("scheduler tick failed")
         stop.wait(get_settings().scheduler_tick_seconds)
@@ -179,16 +205,29 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
-    threads = [threading.Thread(target=f, name=f.__name__, daemon=True)
-               for f in (scheduler_loop, production_loop, publishing_loop)]
+    env = get_settings()
+    threads = [threading.Thread(target=scheduler_loop, name="scheduler", daemon=True),
+               threading.Thread(target=publishing_loop, name="publishing", daemon=True)]
+    threads += [threading.Thread(target=production_loop, args=("heavy",), name=f"heavy-{i}", daemon=True)
+                for i in range(max(1, env.worker_heavy_threads))]
+    threads += [threading.Thread(target=production_loop, args=("light",), name=f"light-{i}", daemon=True)
+                for i in range(max(1, env.worker_light_threads))]
     for th in threads:
         th.start()
-    log.info("worker %s started", WORKER_ID)
+    log.info("worker %s started (%d render, %d light threads)", WORKER_ID, env.worker_heavy_threads,
+             env.worker_light_threads)
     while not stop.is_set():
         time.sleep(1)
     log.info("stopping (finishing current step)...")
     for th in threads:
         th.join(timeout=30)
+    try:   # anything still running goes straight back to the queue for the next worker start
+        with system_session() as s:
+            n = queue.release_own(s, WORKER_ID)
+        if n:
+            log.info("returned %d unfinished task(s) to the queue", n)
+    except Exception:  # noqa: BLE001
+        log.exception("could not release tasks on shutdown")
 
 
 if __name__ == "__main__":
