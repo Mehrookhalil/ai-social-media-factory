@@ -1,11 +1,12 @@
 "use client";
 import { ReactNode, useEffect, useState } from "react";
-import { Ban, CheckCircle2, Download, RotateCcw, Send, Trash2 } from "lucide-react";
+import { Ban, CalendarClock, CheckCircle2, Download, PenLine, RotateCcw, Send, Trash2 } from "lucide-react";
 import { BrandIcon, BrandTile, type Brand } from "@/components/auth";
 import { api, fileUrl, fmtBytes, fmtDate } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { Badge, Card, Empty, ErrorBox, Field, PageHeader, Spinner, useAction, VoiceBadge } from "@/components/ui";
 import { useTz } from "@/components/me";
+import { explainError, MiniProgress, RenderProgress } from "@/components/render-progress";
 
 const FILTERS = [["", "All"], ["queued,rendering", "In production"], ["held", "Held"], ["ready,scheduled", "Ready / scheduled"], ["published", "Published"], ["failed", "Failed"]];
 
@@ -20,7 +21,7 @@ export default function StudioPage() {
   // live refresh while anything renders
   useEffect(() => {
     if (!list.data?.some((v) => ["queued", "rendering"].includes(v.status))) return;
-    const t = setInterval(list.reload, 5000);
+    const t = setInterval(list.reload, 3000);
     return () => clearInterval(t);
   }, [list.data, list.reload]);
   useEffect(() => {
@@ -46,9 +47,11 @@ export default function StudioPage() {
                     <button onClick={() => setSel(v.id)} className={`flex w-full gap-3 rounded-lg p-2 text-left hover:bg-panel2 ${sel === v.id ? "bg-panel2" : ""}`}>
                       <div className="h-16 w-12 shrink-0 overflow-hidden rounded bg-panel2">{th && <img src={fileUrl(th.file_path)} alt="" className="h-full w-full object-cover" />}</div>
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium">{v.title || "(rendering…)"}</div>
+                        <div className="truncate text-sm font-medium">{v.title || (v.status === "failed" ? "(untitled, failed before the script was written)" : "(new video…)")}</div>
                         <div className="truncate text-xs text-mute">{v.channel_name} · {v.aspect_ratio} · {v.duration_sec ? `${Math.round(v.duration_sec)}s` : "—"}</div>
                         <div className="mt-1 flex flex-wrap items-center gap-2"><Badge>{v.status}</Badge><VoiceBadge voice={v.voice} /><span className="text-xs text-mute">{fmtDate(v.created_at, tz)}</span></div>
+                        {["queued", "rendering"].includes(v.status) && <MiniProgress v={v} />}
+                        {v.status === "failed" && v.error && <div className="mt-1 line-clamp-2 text-xs text-red-500" title={v.error}>{explainError(v.error) || v.error.split("\n")[0]}</div>}
                       </div>
                     </button>
                   </li>
@@ -71,7 +74,7 @@ function VideoDetail({ id, onChange, onDeleted }: { id: string; onChange: () => 
   const act = async (key: string, fn: () => Promise<unknown>, msg: string) => { if (await run(key, fn, msg)) { reload(); onChange(); } };
   useEffect(() => {
     if (!v || !["queued", "rendering"].includes(v.status)) return;
-    const t = setInterval(reload, 5000);
+    const t = setInterval(reload, 3000);
     return () => clearInterval(t);
   }, [v, reload]);
   if (loading && !v) return <Card><Spinner /></Card>;
@@ -99,14 +102,18 @@ function VideoDetail({ id, onChange, onDeleted }: { id: string; onChange: () => 
 
         <div className="flex justify-center rounded-xl bg-black/90 p-2">
           {v.file_path ? <video key={v.file_path} src={fileUrl(v.file_path)} controls className={`rounded-lg ${vertical ? "h-[560px] max-w-full" : "aspect-video w-full max-w-4xl"}`} /> :
-            <div className="flex h-64 w-full flex-col items-center justify-center gap-2 text-sm text-white/70">{["queued", "rendering"].includes(v.status) ? <><Spinner />{v.status}…</> : "No file yet"}</div>}
+            <div className="flex min-h-64 w-full flex-col items-center justify-center gap-2 text-sm text-white/70">{["queued", "rendering"].includes(v.status) ? <RenderProgress v={v} /> : v.status === "failed" ? "This video failed before it was finished. See why below." : "No file yet"}</div>}
         </div>
 
         {v.hold_reasons?.length > 0 && <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
           <div className="mb-1 font-semibold">Why it is held</div>
           <ul className="list-disc space-y-1 pl-5">{v.hold_reasons.map((r: string, i: number) => <li key={i}>{explainHold(r)}</li>)}</ul>
         </div>}
-        {v.error && <div className="mt-4"><ErrorBox error={v.error} /></div>}
+        {v.error && <div className="mt-4 space-y-2">
+          {explainError(v.error) && <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-sm"><div className="mb-1 font-semibold">Why it failed</div>{explainError(v.error)}</div>}
+          <details open={!explainError(v.error)}><summary className="cursor-pointer text-xs text-mute">Technical error</summary><div className="mt-2"><ErrorBox error={v.error} /></div></details>
+        </div>}
+        {v.production_mode && v.production_mode !== "doodle" && <SketchBanner v={v} onDone={onChange} />}
 
         <div className="mt-4 grid gap-3 md:grid-cols-3">
           <Info label="Status">
@@ -262,10 +269,72 @@ function PublishCard({ id, v, onDone }: { id: string; v: any; onDone: () => void
             );
           })}
         </ul>}
+      {accounts.length > 0 && <ScheduleBox id={id} accounts={accounts} onDone={() => { targets.reload(); onDone(); }} />}
       {v.file_path && <div className="mt-4 border-t border-line pt-4">
         <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-mute">Download for manual upload</div>
         <div className="flex flex-wrap gap-2">{PLATFORMS.map((p) => <a key={p} className="btn btn-ghost" href={`/api/videos/${id}/export?platform=${p}`}><BrandIcon brand={p} className="h-4 w-4" /><Download className="h-3.5 w-3.5" />{p}</a>)}</div>
       </div>}
     </Card>
+  );
+}
+
+function localInput(d: Date) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** One click: pick a time, the server posts it to YouTube and Facebook by itself at that time. */
+function ScheduleBox({ id, accounts, onDone }: { id: string; accounts: any[]; onDone: () => void }) {
+  const usable = accounts.filter((a) => a.status === "connected" && a.eligible);
+  const preferred = usable.filter((a) => ["youtube", "facebook"].includes(a.platform) && true);
+  const [picked, setPicked] = useState<string[]>(preferred.map((a) => a.id));
+  const tomorrow = new Date(Date.now() + 24 * 3600e3); tomorrow.setHours(18, 0, 0, 0);
+  const [when, setWhen] = useState(localInput(tomorrow));
+  const { busy, run } = useAction();
+  if (!usable.length) return null;
+  const toggle = (aid: string) => setPicked((p) => p.includes(aid) ? p.filter((x) => x !== aid) : [...p, aid]);
+  const schedule = async () => {
+    const at = new Date(when);
+    if (isNaN(at.getTime())) return alert("Pick a date and time");
+    if (at.getTime() < Date.now()) return alert("That time has passed. Pick a time in the future, or use Post now.");
+    if (await run("sched", () => api.post(`/videos/${id}/schedule`, { account_ids: picked, scheduled_at: at.toISOString() }), `Scheduled for ${at.toLocaleString()}`)) onDone();
+  };
+  return (
+    <div className="mt-4 rounded-xl border border-brand/30 bg-brand/5 p-4">
+      <div className="mb-1 flex items-center gap-2 font-semibold"><CalendarClock className="h-4 w-4 text-brand" />Schedule</div>
+      <p className="mb-3 text-xs text-mute">The server posts it by itself at this time. Your computer and this website can be closed.</p>
+      <div className="mb-3 flex flex-wrap gap-2">{usable.map((a) => (
+        <label key={a.id} className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1 text-sm ${picked.includes(a.id) ? "border-brand bg-brand/10" : "border-line"}`}>
+          <input type="checkbox" className="accent-[rgb(var(--brand))]" checked={picked.includes(a.id)} onChange={() => toggle(a.id)} />
+          <BrandIcon brand={a.platform} className="h-4 w-4" />{a.name}
+        </label>))}</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input type="datetime-local" className="input w-60" value={when} min={localInput(new Date())} onChange={(e) => setWhen(e.target.value)} />
+        <button className="btn btn-primary" disabled={!picked.length || busy === "sched"} onClick={schedule}>
+          {busy === "sched" ? <Spinner /> : <CalendarClock className="h-4 w-4" />}Schedule on {picked.length} {picked.length === 1 ? "account" : "accounts"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Offer the Bodyscribe look when a video was made in another style. */
+function SketchBanner({ v, onDone }: { v: any; onDone: () => void }) {
+  const { busy, run } = useAction();
+  const go = async () => {
+    if (!confirm(`Switch "${v.channel_name}" to the pencil-sketch style (16:9, 3-5 minutes, Michael's voice) and make a new video now?`)) return;
+    const ok = await run("sk", async () => {
+      await api.put(`/channels/${v.channel_id}/preset`, { preset: "pencil_sketch" });
+      return api.post(`/videos`, { channel_id: v.channel_id });
+    }, "Pencil-sketch video started. Watch its progress at the top of the list.");
+    if (ok) onDone();
+  };
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+      <PenLine className="h-5 w-5 text-amber-500" />
+      <div className="min-w-0 flex-1"><div className="font-semibold">This video is in the {STYLE_NAME[v.production_mode] || v.production_mode} style, not your pencil sketch.</div>
+        <div className="text-xs text-mute">One click switches the channel to hand-drawn pencil sketches, 16:9, 3 to 5 minutes with chapters, and the same narrator voice.</div></div>
+      <button className="btn btn-primary" disabled={busy === "sk"} onClick={go}>{busy === "sk" ? <Spinner /> : <PenLine className="h-4 w-4" />}Switch to pencil sketch</button>
+    </div>
   );
 }
