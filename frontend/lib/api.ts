@@ -11,7 +11,7 @@ export class ApiError extends Error {
 }
 
 /** Pages anyone can open without signing in (a 401 there must not bounce to /login). */
-export const PUBLIC_PATHS = ["/login", "/signup", "/verify-email", "/forgot-password", "/reset-password"];
+export const PUBLIC_PATHS = ["/login", "/signup", "/verify-email", "/forgot-password", "/reset-password", "/invite"];
 
 async function request<T>(method: string, path: string, body?: unknown, isForm = false): Promise<T> {
   const headers: Record<string, string> = { "X-Factory-Client": "web" };

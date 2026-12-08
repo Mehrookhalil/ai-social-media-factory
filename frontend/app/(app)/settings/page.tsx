@@ -5,6 +5,7 @@ import { api, fmtBytes, fmtDate } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { Badge, Card, Empty, ErrorBox, Field, PageHeader, Spinner, Toggle, useAction } from "@/components/ui";
 import { useMe, useTz } from "@/components/me";
+import { CountrySelect } from "@/components/auth";
 
 const ZONES = ["Asia/Riyadh", "Asia/Dubai", "Asia/Karachi", "Asia/Kolkata", "Africa/Cairo", "Europe/London", "Europe/Istanbul", "America/New_York", "UTC"];
 
@@ -66,6 +67,8 @@ export default function SettingsPage() {
           </div>
         </Card>
 
+        <AccountCards />
+
         <Card title="Recent background tasks" actions={<button className="btn btn-ghost" onClick={tasks.reload}>Refresh</button>}>
           {!tasks.data?.length ? <Empty>No tasks yet.</Empty> : <div className="max-h-80 overflow-y-auto"><table className="tbl">
             <thead><tr><th>Created</th><th>Kind</th><th>Status</th><th>Attempts</th><th>Error</th></tr></thead>
@@ -79,6 +82,62 @@ export default function SettingsPage() {
           <thead><tr><th>Time</th><th>Action</th><th>Entity</th><th>Detail</th><th>IP</th></tr></thead>
           <tbody>{audit.data.map((a) => <tr key={a.id}><td className="whitespace-nowrap text-xs">{fmtDate(a.created_at, tz)}</td><td>{a.action}</td><td className="text-xs">{a.entity} {a.entity_id?.slice(0, 8)}</td><td className="max-w-md truncate text-xs"><code>{JSON.stringify(a.detail)}</code></td><td className="text-xs">{a.ip}</td></tr>)}</tbody>
         </table></div>}
+      </Card>}
+    </>
+  );
+}
+
+/** The signed-in person's own account: profile, workspaces, sessions and deletion. */
+function AccountCards() {
+  const { me, refreshMe } = useMe();
+  const ws = useApi<any[]>("/account/workspaces");
+  const { busy, run } = useAction();
+  const [p, setP] = useState<any | null>(null);
+  const [del, setDel] = useState({ password: "", confirm: "" });
+  useEffect(() => {
+    if (me) setP({ first_name: me.first_name || "", last_name: me.last_name || "", company_name: me.company_name || "", country: me.country || "SA" });
+  }, [me]);
+  return (
+    <>
+      <Card title="Your profile">
+        {!p ? <Spinner /> : <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="First name"><input className="input" value={p.first_name} onChange={(e) => setP({ ...p, first_name: e.target.value })} /></Field>
+            <Field label="Last name"><input className="input" value={p.last_name} onChange={(e) => setP({ ...p, last_name: e.target.value })} /></Field>
+          </div>
+          <Field label="Company (optional)"><input className="input" value={p.company_name} onChange={(e) => setP({ ...p, company_name: e.target.value })} /></Field>
+          <Field label="Country"><CountrySelect value={p.country} onChange={(v) => setP({ ...p, country: v })} /></Field>
+          <p className="text-xs text-mute">Email: {me?.email}</p>
+          <button className="btn btn-primary" disabled={busy === "p" || !p.first_name || !p.last_name} onClick={async () => { if (await run("p", () => api.put("/account/profile", p), "Profile saved")) refreshMe(); }}>{busy === "p" ? <Spinner /> : <Save className="h-4 w-4" />}Save profile</button>
+        </div>}
+      </Card>
+
+      <Card title="Workspaces and sessions">
+        <div className="space-y-4">
+          {(ws.data?.length || 0) > 1 && <Field label="Switch workspace">
+            <select className="input" value={ws.data?.find((w) => w.current)?.id || ""} disabled={busy === "w"}
+              onChange={async (e) => { if (await run("w", () => api.post("/account/switch-workspace", { org_id: e.target.value }), "Workspace switched")) window.location.href = "/"; }}>
+              {ws.data?.map((w) => <option key={w.id} value={w.id}>{w.name} ({w.role})</option>)}
+            </select></Field>}
+          <div>
+            <p className="mb-2 text-sm text-mute">Signs you out on every phone and computer, including this one. Use it if you think someone else has access to your account.</p>
+            <button className="btn btn-ghost" disabled={busy === "lo"} onClick={async () => {
+              if (!confirm("Sign out on all devices?")) return;
+              if (await run("lo", () => api.post("/account/logout-all"))) window.location.href = "/login";
+            }}>Sign out everywhere</button>
+          </div>
+        </div>
+      </Card>
+
+      {!me?.is_superadmin && <Card title="Delete account">
+        <div className="space-y-3">
+          <p className="text-sm text-mute">Permanently deletes your account. Workspaces where you are the only member are deleted too, with all their channels, videos, files and connected social accounts (their access is revoked). This cannot be undone.</p>
+          <Field label="Your password"><input type="password" className="input" autoComplete="current-password" value={del.password} onChange={(e) => setDel({ ...del, password: e.target.value })} /></Field>
+          <Field label="Type DELETE to confirm"><input className="input" value={del.confirm} onChange={(e) => setDel({ ...del, confirm: e.target.value })} /></Field>
+          <button className="btn bg-red-600 text-white hover:bg-red-700" disabled={busy === "del" || del.confirm.trim().toUpperCase() !== "DELETE" || !del.password}
+            onClick={async () => { if (await run("del", () => api.post("/account/delete", del))) window.location.href = "/signup"; }}>
+            {busy === "del" ? <Spinner /> : null}Delete my account</button>
+        </div>
       </Card>}
     </>
   );

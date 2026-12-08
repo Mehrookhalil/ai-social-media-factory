@@ -17,7 +17,7 @@ from ..pipeline.quality import check_video
 from ..pipeline.thumbnails import KINDS, TEMPLATES, render_thumbnail
 from ..services.common import abs_path, audit, org_dir, path_belongs_to_org, rel
 from ..services.scheduling import history, schedule_video
-from .deps import Ctx, editor, get_ctx
+from .deps import Ctx, editor, get_ctx, publisher
 from .serialize import row
 
 router = APIRouter(tags=["videos"])
@@ -105,7 +105,7 @@ def retry_video(video_id: uuid.UUID, ctx: Ctx = Depends(editor)):
 
 
 @router.post("/videos/{video_id}/approve")
-def approve_video(video_id: uuid.UUID, ctx: Ctx = Depends(editor)):
+def approve_video(video_id: uuid.UUID, ctx: Ctx = Depends(publisher)):
     """Release a rendered video that was held (e.g. channel requires review) and schedule it."""
     v = _video(ctx, video_id)
     if not v.file_path or v.status not in ("held", "ready"):
@@ -164,7 +164,7 @@ def publish_targets(video_id: uuid.UUID, ctx: Ctx = Depends(get_ctx)):
 
 
 @router.post("/videos/{video_id}/post-now")
-def post_now(video_id: uuid.UUID, body: PostNowIn, ctx: Ctx = Depends(editor)):
+def post_now(video_id: uuid.UUID, body: PostNowIn, ctx: Ctx = Depends(publisher)):
     """Publish right away to the chosen connected accounts (the worker uploads within a minute)."""
     v = _video(ctx, video_id)
     if not v.file_path or v.status not in ("held", "ready", "scheduled", "published"):
