@@ -73,25 +73,42 @@ def deliver(cfg: SmtpConfig, to: str, subject: str, text: str, html_body: str) -
     msg["Message-ID"] = make_msgid(domain=cfg.from_email.split("@")[-1] or None)
     msg.set_content(text)
     msg.add_alternative(html_body, subtype="html")
-    ctx = ssl.create_default_context()
     try:
-        if cfg.security == "ssl":
-            server = smtplib.SMTP_SSL(cfg.host, cfg.port, timeout=20, context=ctx)
-        else:
-            server = smtplib.SMTP(cfg.host, cfg.port, timeout=20)
-        with server:
-            server.ehlo()
-            if cfg.security == "starttls":
-                server.starttls(context=ctx)
-                server.ehlo()
-            if cfg.username and server.has_extn("auth"):
-                server.login(cfg.username, cfg.password.replace(" ", ""))
-            server.send_message(msg)
+        _deliver_once(cfg, cfg.port, cfg.security, msg)
     except smtplib.SMTPAuthenticationError as exc:
         raise EmailError("The mail server rejected the username or password. For Gmail, use a 16-letter App "
                          "Password (not your normal password) and make sure 2-Step Verification is on.") from exc
     except (smtplib.SMTPException, OSError) as exc:
+        # Some networks (cloud servers especially) cut port 587; Gmail and most providers also take SSL on 465.
+        if cfg.security == "starttls" and cfg.port == 587 and not isinstance(exc, smtplib.SMTPResponseException):
+            log.warning("SMTP %s:587 failed (%s); retrying with SSL on port 465", cfg.host, exc)
+            try:
+                _deliver_once(cfg, 465, "ssl", msg)
+                return
+            except smtplib.SMTPAuthenticationError as exc2:
+                raise EmailError("The mail server rejected the username or password. For Gmail, use a 16-letter "
+                                 "App Password (not your normal password) and make sure 2-Step Verification is "
+                                 "on.") from exc2
+            except (smtplib.SMTPException, OSError) as exc2:
+                raise EmailError(f"Could not send email via {cfg.host} on port 587 ({exc}) or 465 ({exc2}). "
+                                 "The server may be blocking outgoing mail.") from exc2
         raise EmailError(f"Could not send email via {cfg.host}:{cfg.port}: {exc}") from exc
+
+
+def _deliver_once(cfg: "SmtpConfig", port: int, security: str, msg: EmailMessage) -> None:
+    ctx = ssl.create_default_context()
+    if security == "ssl":
+        server = smtplib.SMTP_SSL(cfg.host, port, timeout=20, context=ctx)
+    else:
+        server = smtplib.SMTP(cfg.host, port, timeout=20)
+    with server:
+        server.ehlo()
+        if security == "starttls":
+            server.starttls(context=ctx)
+            server.ehlo()
+        if cfg.username and server.has_extn("auth"):
+            server.login(cfg.username, cfg.password.replace(" ", ""))
+        server.send_message(msg)
 
 
 def send(s: Session, to: str, subject: str, text: str, html_body: str) -> None:
