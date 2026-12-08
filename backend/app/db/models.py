@@ -96,6 +96,7 @@ class Channel(Base):
     sub_niche: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     country: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     tone: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    video_template: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     daily_target: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     created_at: Mapped[dt.datetime] = _created()

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { History, Pencil, PenLine, Play, Plus, Settings2, Trash2, Upload, Link2 } from "lucide-react";
+import { Film, History, Pencil, PenLine, Play, Plus, Settings2, Trash2, Upload, Link2 } from "lucide-react";
 import { api, fileUrl, fmtDate } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import { Badge, Card, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Toggle, useAction } from "@/components/ui";
@@ -31,6 +31,8 @@ export default function ChannelsPage() {
   const [settingsFor, setSettingsFor] = useState<Channel | null>(null);
   const [linkFor, setLinkFor] = useState<Channel | null>(null);
   const [historyFor, setHistoryFor] = useState<Channel | null>(null);
+  const [templateFor, setTemplateFor] = useState<Channel | null>(null);
+  const templates = useApi<any[]>("/channels/templates/list").data || [];
   const { busy, run } = useAction();
 
   const save = async () => {
@@ -85,6 +87,7 @@ export default function ChannelsPage() {
                   </div>
                   <div className="text-xs text-mute">{c.niche} · {c.language.toUpperCase()} · {c.video_style} · {c.daily_target}/day</div>
                   <div className="truncate text-xs text-mute">Voice: {voiceName(voices, c.default_voice?.voice_id)}</div>
+                  {c.video_template && <div className="truncate text-xs text-mute">Template: {templates.find((t) => t.key === c.video_template)?.label || c.video_template}</div>}
                 </div>
               </div>
               {c.description && <p className="mt-3 line-clamp-2 text-sm text-mute">{c.description}</p>}
@@ -101,6 +104,7 @@ export default function ChannelsPage() {
                 <button className="btn btn-ghost" onClick={() => setSettingsFor(c)}><Settings2 className="h-4 w-4" />Settings</button>
                 <button className="btn btn-ghost" onClick={() => setLinkFor(c)}><Link2 className="h-4 w-4" />Accounts</button>
                 <button className="btn btn-ghost" onClick={() => setHistoryFor(c)}><History className="h-4 w-4" />History</button>
+                <button className="btn btn-ghost" onClick={() => setTemplateFor(c)}><Film className="h-4 w-4" />Video template</button>
                 {!(c.video_style === "doodle" && c.settings?.aspect_ratio === "16:9" && (c.settings?.duration_min_sec || 0) >= 180) &&
                   <button className="btn btn-ghost" title="Hand-drawn pencil sketches, 16:9, 3-5 minutes with chapters, Michael's voice" disabled={busy === "ps" + c.id}
                     onClick={async () => { if (await run("ps" + c.id, () => api.put(`/channels/${c.id}/preset`, { preset: "pencil_sketch" }), "Pencil-sketch style on: 16:9, 3-5 min, Michael's voice")) reload(); }}>
@@ -115,6 +119,24 @@ export default function ChannelsPage() {
           ))}
         </div>
       )}
+
+      <Modal open={!!templateFor} onClose={() => setTemplateFor(null)} title={`Video template · ${templateFor?.name || ""}`} wide>
+        {templateFor && <div className="grid gap-3 md:grid-cols-2">
+          {templates.map((t) => (
+            <div key={t.key} className={`rounded-xl border p-3 ${templateFor.video_template === t.key ? "border-emerald-500" : "border-line"}`}>
+              <div className="flex items-center justify-between gap-2"><span className="font-medium">{t.label}</span>
+                {templateFor.video_template === t.key && <Badge color="green">current</Badge>}</div>
+              <p className="mt-1 text-sm text-mute">{t.description}</p>
+              <p className="mt-1 text-xs text-mute">{t.aspect} · {Math.round(t.duration_min_sec / 6) / 10}-{Math.round(t.duration_max_sec / 6) / 10} min · Full HD{t.effects.length ? ` · ${t.effects.map((e: string) => ({ letterbox: "film bars", lower_third: "lower third", waveform: "audio waveform", sfx: "whoosh effects" } as any)[e]).join(", ")}` : ""}</p>
+              {!t.available ? <p className="mt-2 text-xs text-amber-600">{t.reason}</p> :
+                <button className="btn btn-ghost mt-2" disabled={busy === "tp" + t.key} onClick={async () => {
+                  if (await run("tp" + t.key, () => api.put(`/channels/${templateFor.id}/template`, { template: t.key }), `${t.label} applied. New videos use it.`)) { setTemplateFor(null); reload(); }
+                }}>{busy === "tp" + t.key ? <Spinner /> : null}Use this template</button>}
+            </div>
+          ))}
+          <p className="text-xs text-mute md:col-span-2">Applying a template sets the channel's format, length and thumbnail style. Videos already made are not changed. Voice and publishing settings stay as they are.</p>
+        </div>}
+      </Modal>
 
       <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? "Edit channel" : "New channel"} wide>
         {edit && (

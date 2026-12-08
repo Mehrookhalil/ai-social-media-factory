@@ -666,7 +666,7 @@ class DoodleResult:
 
 def render_doodle(scenes_in: list[dict], language: str, aspect: str, voice_id: str, speed: float, workdir: Path,
                   brand: dict, disclaimer: str = "", seed: int = 0,
-                  progress: Callable[[str, float], None] | None = None) -> DoodleResult:
+                  progress: Callable[[str, float], None] | None = None, watermark: str = "") -> DoodleResult:
     """progress(stage, fraction) is called with stage "voice" then "drawing" (fraction 0..1)."""
     size = SIZES[aspect]
     W, H = size
@@ -718,6 +718,8 @@ def render_doodle(scenes_in: list[dict], language: str, aspect: str, voice_id: s
         bd.text((W - hw - int(W * .03), int(H - 52 * g.u)), handle, font=foot, fill=(*MUTED, 255))
     bar_h = max(6, int(9 * g.u))
     bd.rectangle((0, 0, W, bar_h), fill=(229, 221, 208, 255))
+    if watermark:  # e.g. the Free plan's mark, drawn once into the paper like the footer
+        bd.text((int(W * .03), bar_h + int(14 * g.u)), watermark[:60], font=foot, fill=(*MUTED, 200))
     hand, hand_tip = art.pencil_hand(g.u)
     out = workdir / "doodle_video.mp4"
     writer = FrameWriter(out, size)
