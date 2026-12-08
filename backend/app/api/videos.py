@@ -178,9 +178,11 @@ def post_now(video_id: uuid.UUID, body: PostNowIn, ctx: Ctx = Depends(publisher)
 
 
 @router.post("/videos/{video_id}/schedule")
-def schedule_post(video_id: uuid.UUID, body: ScheduleIn, ctx: Ctx = Depends(editor)):
+def schedule_post(video_id: uuid.UUID, body: ScheduleIn, ctx: Ctx = Depends(publisher)):
     """Schedule the video for a chosen time on the chosen accounts. The server's worker uploads it at
-    that time by itself: the website does not need to be open."""
+    that time by itself: the website does not need to be open. Needs a plan with scheduled publishing
+    (Post now stays available on every plan)."""
+    billing.require_feature(ctx.db, ctx.org_id, "scheduled_publishing")
     when = body.scheduled_at
     if when.tzinfo is None:
         raise HTTPException(422, "scheduled_at needs a time zone")
