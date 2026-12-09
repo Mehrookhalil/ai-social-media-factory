@@ -46,7 +46,7 @@ class ChannelIn(BaseModel):
     language: str = Field(default="en", pattern=r"^[a-z]{2}$")
     brand: BrandIn = BrandIn()
     default_voice: VoiceIn = VoiceIn()
-    video_style: str = Field(default="faceless", pattern="^(faceless|animated|realistic|doodle)$")
+    video_style: str = Field(default="faceless", pattern="^(faceless|animated|realistic|doodle|fitness3d)$")
     content_strategy: str = Field(default="", max_length=4000)
     daily_target: int = Field(default=1, ge=0, le=100)
     is_active: bool = True
@@ -65,7 +65,7 @@ class SettingsIn(BaseModel):
     music_enabled: bool = True
     subtitles_enabled: bool = True
     subtitle_style: dict = {}
-    thumbnail_template: str = Field(default="bold", pattern="^(bold|split|minimal|headline|cartoon)$")
+    thumbnail_template: str = Field(default="bold", pattern="^(bold|split|minimal|headline|cartoon|fitness3d)$")
     llm_provider: str | None = None
     auto_publish: bool = True
     require_review: bool = False
@@ -161,7 +161,7 @@ def update_channel(channel_id: uuid.UUID, body: ChannelIn, ctx: Ctx = Depends(ed
 
 
 class StyleIn(BaseModel):
-    video_style: str = Field(pattern="^(faceless|animated|realistic|doodle)$")
+    video_style: str = Field(pattern="^(faceless|animated|realistic|doodle|fitness3d)$")
 
 
 @router.put("/{channel_id}/style")
@@ -175,6 +175,8 @@ def update_style(channel_id: uuid.UUID, body: StyleIn, ctx: Ctx = Depends(editor
     cs = ctx.db.get(ChannelSettings, channel_id)
     if cs and body.video_style == "doodle":
         cs.thumbnail_template = "cartoon"
+    if cs and body.video_style == "fitness3d":
+        cs.thumbnail_template = "fitness3d"
     audit(ctx.db, ctx.org_id, "channel.style", user_id=ctx.user_id, entity="channel", entity_id=ch.id)
     ctx.db.flush()
     return _out(ctx, ch)
@@ -184,7 +186,15 @@ def update_style(channel_id: uuid.UUID, body: StyleIn, ctx: Ctx = Depends(editor
 # length (3-5 min, chaptered), cartoon thumbnail, and the same male narrator (Kokoro "Michael").
 PRESETS = {
     "pencil_sketch": {"video_style": "doodle", "aspect_ratio": "16:9", "duration_min_sec": 180,
-                      "duration_max_sec": 300, "thumbnail_template": "cartoon", "voice_id": "kokoro:am_michael"},
+                      "duration_max_sec": 300, "thumbnail_template": "cartoon", "voice_id": "kokoro:am_michael",
+                      "template": "health_explainer"},
+    # 3D workout mannequin (like the faceless 3D fitness Shorts): 9:16, 30-60 s, punchy male narrator
+    "fitness_3d": {"video_style": "fitness3d", "aspect_ratio": "9:16", "duration_min_sec": 30,
+                   "duration_max_sec": 60, "thumbnail_template": "fitness3d", "voice_id": "kokoro:am_michael",
+                   "template": "fitness_3d_short"},
+    "fitness_3d_long": {"video_style": "fitness3d", "aspect_ratio": "16:9", "duration_min_sec": 240,
+                        "duration_max_sec": 480, "thumbnail_template": "fitness3d", "voice_id": "kokoro:am_michael",
+                        "template": "fitness_3d_long"},
 }
 
 
@@ -227,7 +237,7 @@ def apply_template(channel_id: uuid.UUID, body: TemplateIn, ctx: Ctx = Depends(e
 
 
 class PresetIn(BaseModel):
-    preset: str = Field(pattern="^(pencil_sketch)$")
+    preset: str = Field(pattern="^(pencil_sketch|fitness_3d|fitness_3d_long)$")
     keep_voice: bool = False
 
 
@@ -238,7 +248,7 @@ def apply_preset(channel_id: uuid.UUID, body: PresetIn, ctx: Ctx = Depends(edito
     p = PRESETS[body.preset]
     cs = ctx.db.get(ChannelSettings, channel_id)
     ch.video_style = p["video_style"]
-    ch.video_template = "health_explainer"
+    ch.video_template = p["template"]
     if not body.keep_voice:
         ch.default_voice = {**(ch.default_voice or {}), "voice_id": p["voice_id"]}
     cs.aspect_ratio, cs.thumbnail_template = p["aspect_ratio"], p["thumbnail_template"]

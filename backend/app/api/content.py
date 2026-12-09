@@ -176,6 +176,13 @@ class SceneIn(BaseModel):
     icons: list[str] | None = Field(default=None, max_length=4)
     lines: list[LineIn] | None = Field(default=None, max_length=12)
     label: str | None = Field(default=None, max_length=40)
+    # 3D fitness scenes: which exercise the mannequin performs and what is shown with it.
+    kind: str | None = Field(default=None, pattern="^(hook|exercise|tip|outro)$")
+    exercise: str | None = Field(default=None, max_length=40)
+    name: str | None = Field(default=None, max_length=60)
+    muscles: list[str] | None = Field(default=None, max_length=6)
+    reps: str | None = Field(default=None, max_length=30)
+    tips: list[str] | None = Field(default=None, max_length=6)
 
     def to_scene(self) -> dict:
         d = self.model_dump(exclude_none=True)

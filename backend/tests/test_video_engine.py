@@ -24,13 +24,13 @@ SCENES = [{"narration": "Sleep pressure builds all day.", "visual_query": "clock
 
 
 def test_templates_are_complete_and_valid():
-    assert len(templates.TEMPLATES) == 12
+    assert len(templates.TEMPLATES) == 14
     xfades = {"fade", "dissolve", "fadeblack", "smoothleft", "slideup", "smoothup", "circleopen", "wiperight",
               "slideleft"}
     for key, t in templates.TEMPLATES.items():
-        assert t["mode"] in ("faceless", "animated", "realistic", "doodle"), key
+        assert t["mode"] in ("faceless", "animated", "realistic", "doodle", "fitness3d"), key
         assert t["aspect"] in ("16:9", "9:16", "1:1") and t["duration"][0] < t["duration"][1]
-        assert t["thumbnail"] in ("bold", "split", "minimal", "headline", "cartoon")
+        assert t["thumbnail"] in ("bold", "split", "minimal", "headline", "cartoon", "fitness3d")
         assert set(t.get("transitions", [])) <= xfades, key
     ok, reason = templates.availability("ai_character_storytelling", has_image_generator=False)
     assert not ok and "Stable Diffusion" in reason
@@ -106,7 +106,7 @@ def test_package_checks(tmp_path):
 def test_apply_template_sets_channel_format(client):
     ch = make_channel(client, video_style="animated")
     listed = client.get("/api/channels/templates/list").json()
-    assert len(listed) == 12
+    assert len(listed) == 14
     ai = next(t for t in listed if t["key"] == "ai_character_storytelling")
     assert ai["available"] is False and ai["reason"]
     assert client.put(f"/api/channels/{ch['id']}/template", json={"template": ai["key"]}, headers=H).status_code == 409

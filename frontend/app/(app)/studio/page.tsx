@@ -113,7 +113,7 @@ function VideoDetail({ id, onChange, onDeleted }: { id: string; onChange: () => 
           {explainError(v.error) && <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-sm"><div className="mb-1 font-semibold">Why it failed</div>{explainError(v.error)}</div>}
           <details open={!explainError(v.error)}><summary className="cursor-pointer text-xs text-mute">Technical error</summary><div className="mt-2"><ErrorBox error={v.error} /></div></details>
         </div>}
-        {v.production_mode && v.production_mode !== "doodle" && <SketchBanner v={v} onDone={onChange} />}
+        {v.production_mode && !["doodle", "fitness3d"].includes(v.production_mode) && <SketchBanner v={v} onDone={onChange} />}
 
         <div className="mt-4 grid gap-3 md:grid-cols-3">
           <Info label="Status">
@@ -210,7 +210,7 @@ function VideoDetail({ id, onChange, onDeleted }: { id: string; onChange: () => 
   );
 }
 
-const STYLE_NAME: Record<string, string> = { doodle: "whiteboard", faceless: "stock footage", animated: "animated", realistic: "AI visuals" };
+const STYLE_NAME: Record<string, string> = { fitness3d: "3D fitness", doodle: "whiteboard", faceless: "stock footage", animated: "animated", realistic: "AI visuals" };
 const PLATFORMS: Brand[] = ["youtube", "facebook", "instagram", "tiktok"];
 
 function fmtLen(sec: number) {

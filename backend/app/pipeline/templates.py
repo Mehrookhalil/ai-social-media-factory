@@ -82,6 +82,18 @@ TEMPLATES: dict[str, dict] = {
         "transitions": ["dissolve", "fade"], "xfade": 0.7, "grade": "eq=contrast=1.04:saturation=0.95",
         "music_volume": 0.28,
     },
+    "fitness_3d_short": {
+        "label": "3D fitness Short",
+        "description": "A 3D training mannequin does each exercise rep by rep, the worked muscle glows, "
+                       "bold pop-up captions and a punchy voice-over. For Shorts, Reels and TikTok.",
+        "mode": "fitness3d", "aspect": "9:16", "duration": (30, 60), "thumbnail": "fitness3d",
+    },
+    "fitness_3d_long": {
+        "label": "3D fitness workout (long)",
+        "description": "The same 3D mannequin for YouTube: a full workout with form tips on screen, "
+                       "sets and reps, and a recap at the end.",
+        "mode": "fitness3d", "aspect": "16:9", "duration": (240, 480), "thumbnail": "fitness3d",
+    },
     "ai_character_storytelling": {
         "label": "AI-generated character story",
         "description": "Scenes illustrated by your image generator (local Stable Diffusion).",

@@ -209,7 +209,13 @@ def render_and_package(video_id, progress=None) -> None:
                     shutil.copyfile(bg, bg_keep)
                 text = (sc.scenes[0].get("on_screen_text") or sc.title) if kind != "youtube" else sc.title
                 template = cs.thumbnail_template
-                if ch.video_style == "doodle" or template == "cartoon":
+                if ch.video_style == "fitness3d":
+                    from .fitness3d import render_thumbnail as render_fitness_thumbnail
+                    template = "fitness3d"
+                    text = ((sc.meta or {}).get("thumbnail") or {}).get("text") or sc.title
+                    render_fitness_thumbnail(KINDS[kind], text, sc.scenes, path, ch.language,
+                                             {**ch.brand, "name": ch.name}, variant=seed)
+                elif ch.video_style == "doodle" or template == "cartoon":
                     template = "cartoon"
                     a = _thumb_args(sc)
                     text = a["text"]
